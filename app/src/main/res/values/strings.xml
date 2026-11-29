@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ioBroker BLE Proxy Demo</string>
+    <string name="service_channel">BLE gateway</string>
+    <string name="service_running">BLE gateway running</string>
+    <string name="stop_gateway">Stop gateway</string>
+    <string name="start_gateway">Start gateway</string>
+    <string name="pvvx_filters">Filter for pvvx, BTHome and MiBeacon</string>
+    <string name="scanner_address">Remote scanner</string>
+    <string name="pairing_address">Secure pairing endpoint</string>
+    <string name="certificate_fingerprint">TLS certificate fingerprint (SHA-256)</string>
+    <string name="owner_token">Owner token</string>
+    <string name="show_token">Show owner token</string>
+    <string name="hide_token">Hide owner token</string>
+    <string name="scanner_not_running">Gateway stopped</string>
+    <string name="permission_denied">Bluetooth and precise location permission are needed for scanning.</string>
+</resources>
