@@ -1,0 +1,229 @@
+package com.simonfischer04.bleproxydemo;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Typeface;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.net.Inet4Address;
+import java.net.NetworkInterface;
+import java.net.SocketException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+public final class MainActivity extends Activity {
+    private static final int REQUEST_PERMISSIONS = 1;
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    private TextView message;
+    private TextView scannerEndpoint;
+    private TextView pairingEndpoint;
+    private TextView fingerprint;
+    private TextView token;
+    private Button reveal;
+    private Button gateway;
+    private CheckBox filters;
+    private boolean showToken;
+    private String[] displayedEndpoints;
+    private GatewayService.Status lastStatus;
+
+    private final Runnable refresh = new Runnable() {
+        @Override
+        public void run() {
+            render();
+            main.postDelayed(this, 750);
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        var scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        var panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        int margin = dp(24);
+        panel.setPadding(margin, margin, margin, margin);
+        if (Build.VERSION.SDK_INT >= 30) {
+            scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+                var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                panel.setPadding(margin + bars.left, margin + bars.top, margin + bars.right, margin + bars.bottom);
+                return insets;
+            });
+        }
+        scroll.addView(panel);
+        setContentView(scroll);
+
+        TextView title = text(panel, 27, 0);
+        title.setText(R.string.app_name);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        message = text(panel, 16, 12);
+
+        filters = new CheckBox(this);
+        filters.setText(R.string.pvvx_filters);
+        var preferences = getPreferences(MODE_PRIVATE);
+        filters.setChecked(preferences.getBoolean(GatewayService.FILTERED, true));
+        filters.setOnCheckedChangeListener((button, checked) ->
+                preferences.edit().putBoolean(GatewayService.FILTERED, checked).apply());
+        panel.addView(filters);
+
+        gateway = new Button(this);
+        panel.addView(gateway);
+        gateway.setOnClickListener(view -> toggleGateway());
+
+        scannerEndpoint = detail(panel, R.string.scanner_address);
+        pairingEndpoint = detail(panel, R.string.pairing_address);
+        fingerprint = detail(panel, R.string.certificate_fingerprint);
+        token = detail(panel, R.string.owner_token);
+        reveal = new Button(this);
+        panel.addView(reveal);
+        reveal.setOnClickListener(view -> {
+            showToken = !showToken;
+            renderToken(GatewayService.status());
+        });
+        render();
+    }
+
+    private TextView detail(LinearLayout panel, int title) {
+        TextView heading = text(panel, 14, 20);
+        heading.setText(title);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        TextView value = text(panel, 16, 5);
+        value.setTypeface(Typeface.MONOSPACE);
+        value.setTextIsSelectable(true);
+        return value;
+    }
+
+    private TextView text(LinearLayout panel, int size, int topMargin) {
+        TextView view = new TextView(this);
+        view.setTextSize(size);
+        var layout = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        layout.topMargin = dp(topMargin);
+        panel.addView(view, layout);
+        return view;
+    }
+
+    private void toggleGateway() {
+        Intent service = new Intent(this, GatewayService.class);
+        if (GatewayService.status().running()) {
+            stopService(service);
+            return;
+        }
+
+        List<String> needed = missingPermissions();
+        if (!needed.isEmpty()) {
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.POST_NOTIFICATIONS);
+            }
+            requestPermissions(needed.toArray(new String[0]), REQUEST_PERMISSIONS);
+        } else {
+            startForegroundService(service.putExtra(GatewayService.FILTERED, filters.isChecked()));
+        }
+    }
+
+    private List<String> missingPermissions() {
+        var required = new ArrayList<String>();
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            // Android 12 requires precise and approximate location to be requested together.
+            required.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            required.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            for (String permission : new String[] {Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT}) {
+                if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                    required.add(permission);
+                }
+            }
+        }
+        return required;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == REQUEST_PERMISSIONS) {
+            if (missingPermissions().isEmpty()) {
+                toggleGateway();
+            } else {
+                message.setText(R.string.permission_denied);
+            }
+        }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        refresh.run();
+    }
+
+    @Override
+    protected void onStop() {
+        main.removeCallbacks(refresh);
+        showToken = false;
+        renderToken(GatewayService.status());
+        super.onStop();
+    }
+
+    private void render() {
+        GatewayService.Status state = GatewayService.status();
+        if (state != lastStatus) {
+            lastStatus = state;
+            message.setText(state.message().isEmpty() ? getString(R.string.scanner_not_running) : state.message());
+            gateway.setText(state.running() ? R.string.stop_gateway : R.string.start_gateway);
+            filters.setEnabled(!state.running());
+            fingerprint.setText(state.fingerprint() == null ? "—" : state.fingerprint());
+            renderToken(state);
+        }
+
+        String host = state.fingerprint() == null ? null : localAddress();
+        String scan = host == null ? "—" : host + ":" + LanServers.SCAN_PORT;
+        String pair = host == null ? "—" : host + ":" + LanServers.PAIR_PORT;
+        if (displayedEndpoints == null || !displayedEndpoints[0].equals(scan) || !displayedEndpoints[1].equals(pair)) {
+            displayedEndpoints = new String[] {scan, pair};
+            scannerEndpoint.setText(scan);
+            pairingEndpoint.setText(pair);
+        }
+    }
+
+    private void renderToken(GatewayService.Status state) {
+        reveal.setVisibility(state.token() == null ? View.GONE : View.VISIBLE);
+        reveal.setText(showToken ? R.string.hide_token : R.string.show_token);
+        token.setText(state.token() == null ? "—" : (showToken ? state.token() : "••••••••"));
+    }
+
+    private static String localAddress() {
+        try {
+            for (var network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                for (var address : Collections.list(network.getInetAddresses())) {
+                    if (address instanceof Inet4Address && address.isSiteLocalAddress()) {
+                        return address.getHostAddress();
+                    }
+                }
+            }
+        } catch (SocketException ignored) {
+            // A LAN address is optional until Wi-Fi or Ethernet connects.
+        }
+        return null;
+    }
+
+    private int dp(int value) {
+        return Math.round(getResources().getDisplayMetrics().density * value);
+    }
+}
