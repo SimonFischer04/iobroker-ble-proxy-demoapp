@@ -19,6 +19,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Build;
+import android.util.Log;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -174,6 +175,7 @@ public final class GatewayService extends Service {
                 opened.start();
             });
         } catch (GeneralSecurityException | IOException | RuntimeException error) {
+            Log.w("BleProxyTls", "Could not initialize the BLE gateway", error);
             main.post(() -> {
                 if (!destroyed) {
                     failStartup("Could not open scanner and pairing ports (8734 and 8735).");

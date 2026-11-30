@@ -43,12 +43,16 @@ def screen_nodes():
 
 def wait_for_ui(predicate, message):
     deadline = time.monotonic() + 35
+    labels = []
     while time.monotonic() < deadline:
-        for node in screen_nodes():
+        nodes = list(screen_nodes())
+        labels = [node.get("text", "") for node in nodes if node.get("text")]
+        for node in nodes:
             if predicate(node):
                 return node
         time.sleep(0.5)
-    raise AssertionError(message)
+    labels = [label for label in labels if not re.fullmatch(r"[a-f0-9]{64}", label)]
+    raise AssertionError(f"{message}. Visible labels: {labels}")
 
 
 def start_gateway(apk):
@@ -124,12 +128,12 @@ async def main(apk):
         await device.power_on()
         await device.start_advertising(advertising_data=ADVERTISEMENT, auto_restart=True)
         await asyncio.to_thread(check_scanner)
-        try:
-            await asyncio.to_thread(check_pairing, fingerprint, token)
-        except Exception:
-            print(adb("logcat", "-d", "-s", "BleProxyTls:D", "AndroidRuntime:E"), flush=True)
-            raise
+        await asyncio.to_thread(check_pairing, fingerprint, token)
 
 
 if __name__ == "__main__":
-    asyncio.run(main(sys.argv[1]))
+    try:
+        asyncio.run(main(sys.argv[1]))
+    except Exception:
+        print(adb("logcat", "-d", "-s", "BleProxyTls:D", "AndroidRuntime:E"), flush=True)
+        raise
