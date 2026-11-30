@@ -52,7 +52,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: iobroker-ble-proxy-demo-debug
-      - run: python3 -m pip install bumble==0.0.236
+      - run: python3 -m pip install "bumble[android]==0.0.236"
       - run: sudo chmod a+rw /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
