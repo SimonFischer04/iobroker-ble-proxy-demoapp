@@ -23,18 +23,15 @@ The server at TCP port `8734` emits the same newline-delimited `driverState`, `c
 
 The default scanner filters cover pvvx/ATC (`181a`), BTHome (`fcd2`), and Xiaomi MiBeacon (`fe95`). These filters allow Android to scan for those services with the display off. Background reliability still depends on the phone and its power settings. Uncheck the filter before starting the service for general discovery with the display on.
 
-## Test a pvvx PIN remotely
+## Pair a thermometer from ioBroker
 
-The secure control port is `8735`. After starting the gateway, copy the TLS fingerprint from the app and reveal its owner token. Both stay the same across restarts. The TLS private key stays in Android Keystore. The certificate must match the fingerprint before the client sends a token or PIN.
+1. Add the phone as a remote scanner and save the `ble2` settings.
+2. In a version of `ble2` with the **Android BLE proxy** tab, select the Android scanner. Copy the TLS fingerprint and owner token from the app into the tab and save these settings once.
+3. Enter the Bluetooth MAC address and six-digit PIN in the same tab and select **Pair thermometer**. Check the **Android pairing status**.
 
-Run these on the ioBroker host or any computer on the same LAN. Substitute the phone address, the thermometer MAC address, and the exact fingerprint shown by the app. Python prompts for the token and PIN with terminal echo disabled.
+The secure control port is `8735`. The fingerprint and owner token stay the same across restarts. The TLS private key stays in Android Keystore. The adapter checks the certificate fingerprint before sending the token or PIN.
 
-```sh
-python3 tools/proxy.py status 192.168.1.20 --fingerprint PHONE_FINGERPRINT
-python3 tools/proxy.py pair 192.168.1.20 AA:BB:CC:DD:EE:FF --fingerprint PHONE_FINGERPRINT
-```
-
-The app can attempt pairing for devices seen during the last five minutes. Test with an unpaired thermometer to observe Android's pairing request. An existing bond returns `already_bonded`. During a new attempt the app reports the pairing variant, whether the public PIN API accepted submission, and the final bond state separately.
+The app can attempt pairing for devices seen during the last five minutes. An existing bond returns `already_bonded`. During a new attempt the app reports the pairing variant, whether the public PIN API accepted submission, and the final bond state separately.
 
 | `pinDelivery` | Meaning |
 |---|---|
@@ -45,7 +42,11 @@ The app can attempt pairing for devices seen during the last five minutes. Test 
 
 The probe uses `BluetoothDevice.createBond()` and tries the documented `setPin(byte[])` only for `PAIRING_VARIANT_PIN`. Android can impose additional restrictions. Google documents a privileged permission requirement for apps targeting API 37. This build targets API 36. Whether the experiment succeeds also depends on the pairing variant requested by the pvvx firmware and the Bluetooth stack on the phone. [Android PIN API](https://developer.android.com/reference/android/bluetooth/BluetoothDevice#setPin(byte%5B%5D))
 
-This prototype covers scanner compatibility and the initial PIN experiment. Pairing is exercised by the client above. Wiring this control port into `ble2`, GATT reads and writes, and pvvx OTA are follow-up work.
+This prototype covers scanning and pairing. GATT reads and writes and pvvx OTA through Android are still pending.
+
+## Emulator test
+
+GitHub Actions boots an API 36 emulator, installs the APK and starts the gateway. The smoke test uses Bumble and Android netsim to simulate a pvvx-style BLE advertisement and a passkey pairing request. The Python code under `tools/` is for test automation and protocol diagnostics.
 
 ## Control protocol
 

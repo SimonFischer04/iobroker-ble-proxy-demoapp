@@ -124,7 +124,11 @@ async def main(apk):
         await device.power_on()
         await device.start_advertising(advertising_data=ADVERTISEMENT, auto_restart=True)
         await asyncio.to_thread(check_scanner)
-        await asyncio.to_thread(check_pairing, fingerprint, token)
+        try:
+            await asyncio.to_thread(check_pairing, fingerprint, token)
+        except Exception:
+            print(adb("logcat", "-d", "-s", "BleProxyTls:D", "AndroidRuntime:E"), flush=True)
+            raise
 
 
 if __name__ == "__main__":

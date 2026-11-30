@@ -11,6 +11,7 @@ import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.security.spec.ECGenParameterSpec;
 import java.util.Calendar;
 import java.util.Date;
 
@@ -20,21 +21,19 @@ import javax.security.auth.x500.X500Principal;
 
 record ProxyIdentity(SSLContext tls, String fingerprint, String ownerToken) {
     private static final String KEYSTORE = "AndroidKeyStore";
-    private static final String ALIAS = "ble-proxy-pairing-server";
+    private static final String ALIAS = "ble-proxy-pairing-server-ec";
 
     static ProxyIdentity load(Context context) throws GeneralSecurityException, IOException {
         var store = KeyStore.getInstance(KEYSTORE);
         store.load(null);
         if (!store.containsAlias(ALIAS)) {
-            var generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA, KEYSTORE);
+            var generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE);
             var expires = Calendar.getInstance();
             expires.add(Calendar.YEAR, 10);
             generator.initialize(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
-                    .setKeySize(2048)
-                    .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1,
-                            KeyProperties.SIGNATURE_PADDING_RSA_PSS)
-                    .setDigests(KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384,
-                            KeyProperties.DIGEST_SHA512)
+                    .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+                    // Android TLS hashes the transcript before calling the Keystore signing key.
+                    .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256)
                     .setCertificateSubject(new X500Principal("CN=ioBroker BLE Proxy Demo"))
                     .setCertificateNotBefore(new Date(0))
                     .setCertificateNotAfter(expires.getTime())

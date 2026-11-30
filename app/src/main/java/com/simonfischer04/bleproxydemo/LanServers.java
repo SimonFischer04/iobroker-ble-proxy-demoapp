@@ -2,6 +2,7 @@ package com.simonfischer04.bleproxydemo;
 
 import android.bluetooth.BluetoothDevice;
 import android.os.Build;
+import android.util.Log;
 
 import java.io.BufferedInputStream;
 import java.io.Closeable;
@@ -133,7 +134,12 @@ final class LanServers implements Closeable {
                                       Function<String, BluetoothDevice> findDevice,
                                       PairingController controller) throws IOException, InterruptedException {
         client.setSoTimeout(8_000);
-        client.startHandshake();
+        try {
+            client.startHandshake();
+        } catch (IOException error) {
+            Log.d("BleProxyTls", "Pairing control handshake failed", error);
+            throw error;
+        }
         JSONObject response;
         try {
             var input = new BufferedInputStream(client.getInputStream());
