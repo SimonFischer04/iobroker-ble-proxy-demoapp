@@ -43,8 +43,10 @@ tests.integration(adapterDir, {
                     sendToAdapter(harness, `dm:${command}`, message, timeout);
                 assert.equal((await send("instanceInfo", {})).apiVersion, "v3");
                 const devices = await send("loadDevices", {});
-                assert.deepEqual(devices.add.map((device) => device.id), [gatewayId, `server:${secondScanner}`]);
-                assert.ok(devices.add.every((device) => device.actions.some((action) => action.id === "pair")));
+                assert.equal(devices.add.find((device) => device.id === "local")?.enabled, false);
+                const scanners = devices.add.filter((device) => device.id !== "local");
+                assert.deepEqual(scanners.map((device) => device.id), [gatewayId, `server:${secondScanner}`]);
+                assert.ok(scanners.every((device) => device.actions.some((action) => action.id === "pair")));
 
                 // Follow the same action and dialogs as the gateway card in Device Manager.
                 const form = await send("deviceAction", { deviceId: gatewayId, actionId: "pair" });
