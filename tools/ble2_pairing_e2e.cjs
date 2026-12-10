@@ -15,23 +15,63 @@ const { address, pin, fingerprint, token, scannerPort } =
 const scanner = `127.0.0.1:${scannerPort}`;
 const secondScanner = `127.0.0.2:${scannerPort}`;
 const gatewayId = `server:${scanner}`;
+const settingsId = "ble2.0.options.gatewaySettings";
 
 tests.integration(adapterDir, {
     controllerVersion: "7.2.2",
     loglevel: "info",
     defineAdditionalTests({ suite, it }) {
+        let savedSettings;
+        const sendDm = (harness, command, message, timeout) =>
+            sendToAdapter(harness, `dm:${command}`, message, timeout);
+
+        suite("Android emulator pairing via Device Manager setup", (getHarness) => {
+            it("saves two Android gateways using Add device", async function () {
+                this.timeout(60_000);
+                const harness = getHarness();
+                await startAdapter(harness);
+                const send = (command, message) => sendDm(harness, command, message);
+                const instance = await send("instanceInfo", {});
+                assert.equal(instance.apiVersion, "v3");
+                assert.ok(instance.actions.some(({ id, title }) => id === "addDevice" && title === "Add device"));
+                for (const gateway of [
+                    { endpoint: scanner, fingerprint, token },
+                    { endpoint: secondScanner, fingerprint: "a".repeat(64), token: "b".repeat(64) },
+                ]) {
+                    const picker = await send("instanceAction", { actionId: "addDevice" });
+                    assert.equal(picker.type, "form");
+                    const form = await send("actionProgress", {
+                        origin: picker.origin,
+                        data: { deviceType: "remote" },
+                    });
+                    assert.equal(form.form.title, "Add remote gateway");
+                    const saved = await send("actionProgress", {
+                        origin: form.origin,
+                        data: { ...gateway, android: true },
+                    });
+                    assert.deepEqual(saved.result, { refresh: true });
+                }
+                savedSettings = (await harness.objects.getObjectAsync(settingsId))?.native.settings;
+                assert.equal(typeof savedSettings, "string");
+                assert.ok(!savedSettings.includes(token));
+            });
+        });
+
         suite("Android emulator pairing", (getHarness) => {
             it("decodes the pvvx advertisement and pairs the thermometer by PIN", async function () {
                 this.timeout(120_000);
                 const harness = getHarness();
+                assert.ok(savedSettings, "Device Manager saved gateway settings");
+                await harness.objects.setObjectAsync(settingsId, {
+                    type: "channel",
+                    common: { name: "Gateway settings" },
+                    native: { settings: savedSettings },
+                });
+                // Admin can save a stale instance form after the gateways have been configured.
                 await startAdapter(harness, {
                     plugins: "atc",
                     pvvxFirmwareCheck: false,
-                    remoteServers: `${scanner}\n${secondScanner}`,
-                    androidPairingProfiles: JSON.stringify([
-                        { gatewayId, fingerprint, token },
-                        { gatewayId: `server:${secondScanner}`, fingerprint: "a".repeat(64), token: "b".repeat(64) },
-                    ]),
+                    remoteServers: "127.0.0.1:1",
                 });
                 await allowNewDevices(harness);
                 const readings = { temperature: 26.01, humidity: 58.34, battery: 88, batteryVoltage: 2.985 };
@@ -40,8 +80,7 @@ tests.integration(adapterDir, {
                 ));
 
                 const send = (command, message, timeout) =>
-                    sendToAdapter(harness, `dm:${command}`, message, timeout);
-                assert.equal((await send("instanceInfo", {})).apiVersion, "v3");
+                    sendDm(harness, command, message, timeout);
                 const devices = await send("loadDevices", {});
                 assert.equal(devices.add.find((device) => device.id === "local")?.enabled, false);
                 const scanners = devices.add.filter((device) => device.id !== "local");
