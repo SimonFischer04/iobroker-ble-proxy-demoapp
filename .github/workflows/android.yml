@@ -37,6 +37,27 @@ jobs:
     needs: build
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out ble2 with Android pairing
+        uses: actions/checkout@v4
+        with:
+          repository: SimonFischer04/ioBroker.ble2
+          # Pairing implementation from ioBroker.ble2 PR #131.
+          ref: 6c16d0af81a0b9933489dbac45a29438987a0cd8
+          path: .ci/ble2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: .ci/ble2/package-lock.json
+      - name: Build ble2
+        working-directory: .ci/ble2
+        run: |
+          # The test uses Android Bluetooth through TCP, so the local HCI driver needs no native build.
+          npm ci --ignore-scripts
+          npm run build
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -60,4 +81,4 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          script: python3 tools/emulator_smoke.py app-debug.apk
+          script: python3 tools/emulator_smoke.py app-debug.apk .ci/ble2

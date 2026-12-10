@@ -46,7 +46,9 @@ This prototype covers scanning and pairing. GATT reads and writes and pvvx OTA t
 
 ## Emulator test
 
-GitHub Actions boots an API 36 emulator, installs the APK and starts the gateway. The smoke test uses Bumble and Android netsim to simulate a pvvx-style BLE advertisement and a passkey pairing request. The Python code under `tools/` is for test automation and protocol diagnostics.
+GitHub Actions boots an API 36 emulator, installs the APK, and starts the gateway. Bumble and Android netsim simulate a pvvx thermometer with a passkey. The test starts a real `ble2` instance in an isolated ioBroker installation and verifies that it decodes the thermometer's readings. It then invokes the same pairing command as the Admin button. The test requires a successful pairing status in `ble2` and an authenticated BLE bond on the simulated thermometer.
+
+The workflow builds a pinned `ble2` revision with the Android pairing support from [ble2 PR #131](https://github.com/SimonFischer04/ioBroker.ble2/pull/131).
 
 ## Control protocol
 
