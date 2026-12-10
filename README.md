@@ -31,6 +31,8 @@ The default scanner filters cover pvvx/ATC (`181a`), BTHome (`fcd2`), and Xiaomi
 
 For manual setup, enter the **Remote scanner** address on port `8734`, enable **Android PIN pairing**, and enter the fingerprint and token. The adapter uses secure control port `8735` automatically. The fingerprint and owner token stay the same across restarts. The TLS private key stays in Android Keystore. The adapter checks the certificate fingerprint before sending the token or PIN.
 
+You can take a screenshot of the scan status and addresses while the owner token is hidden.
+
 The app can attempt pairing for devices seen during the last five minutes. An existing bond returns `already_bonded`. During a new attempt the app reports the pairing variant, whether the public PIN API accepted submission, and the final bond state separately.
 
 | `pinDelivery` | Meaning |

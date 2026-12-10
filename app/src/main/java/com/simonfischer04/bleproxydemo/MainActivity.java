@@ -57,7 +57,6 @@ public final class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         var scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         var panel = new LinearLayout(this);
@@ -231,9 +230,16 @@ public final class MainActivity extends Activity {
     }
 
     private void renderToken(GatewayService.Status state) {
+        boolean visible = showToken && state.token() != null;
+        if (visible) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
         reveal.setVisibility(state.token() == null ? View.GONE : View.VISIBLE);
         reveal.setText(showToken ? R.string.hide_token : R.string.show_token);
-        token.setText(state.token() == null ? "—" : (showToken ? state.token() : "••••••••"));
+        token.setText(state.token() == null ? "—" : (visible ? state.token() : "••••••••"));
+        if (!visible) {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        }
     }
 
     private static String localAddress() {

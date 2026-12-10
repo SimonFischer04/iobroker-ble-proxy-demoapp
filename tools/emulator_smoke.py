@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -63,6 +64,19 @@ def tap(node):
     adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
 
+def check_screenshot():
+    # API 36 screencap emits a four-word header followed by RGBA pixels.
+    screenshot = subprocess.check_output(["adb", "exec-out", "screencap"], timeout=30)
+    width, height, _, _ = struct.unpack_from("<4I", screenshot)
+    assert len(screenshot) == 16 + width * height * 4
+    points = [16 + (y * width + x) * 4
+              for x in (width // 5, width // 2, width * 4 // 5)
+              for y in (height // 3, height // 2, height * 2 // 3)]
+    assert any(sum(screenshot[i:i + 3]) > 600 for i in points), (
+        "Android blocked the screenshot while the owner token was hidden"
+    )
+
+
 def start_gateway(apk):
     adb("install", "-g", apk)
     adb("shell", "svc", "bluetooth", "enable")
@@ -76,6 +90,7 @@ def start_gateway(apk):
     fingerprint = wait_for_ui(
         lambda n: re.fullmatch(r"[a-f0-9]{64}", n.get("text", "")), "TLS fingerprint missing"
     ).get("text")
+    check_screenshot()
     copy = wait_for_ui(
         lambda n: n.get("text", "").lower() == "copy setup for ble2" and n.get("enabled") == "true",
         "Copy setup button unavailable",
