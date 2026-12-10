@@ -2,6 +2,8 @@ package com.simonfischer04.bleproxydemo;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
@@ -9,6 +11,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PersistableBundle;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -17,6 +20,7 @@ import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.net.Inet4Address;
 import java.net.NetworkInterface;
@@ -36,6 +40,7 @@ public final class MainActivity extends Activity {
     private TextView token;
     private Button reveal;
     private Button gateway;
+    private Button copySetup;
     private CheckBox filters;
     private boolean showToken;
     private String[] displayedEndpoints;
@@ -87,6 +92,10 @@ public final class MainActivity extends Activity {
         gateway.setOnClickListener(view -> toggleGateway());
 
         scannerEndpoint = detail(panel, R.string.scanner_address);
+        copySetup = new Button(this);
+        copySetup.setText(R.string.copy_gateway_setup);
+        panel.addView(copySetup);
+        copySetup.setOnClickListener(view -> copyGatewaySetup());
         pairingEndpoint = detail(panel, R.string.pairing_address);
         fingerprint = detail(panel, R.string.certificate_fingerprint);
         token = detail(panel, R.string.owner_token);
@@ -193,12 +202,31 @@ public final class MainActivity extends Activity {
         }
 
         String host = state.fingerprint() == null ? null : localAddress();
+        copySetup.setEnabled(host != null && state.token() != null);
         String scan = host == null ? "—" : host + ":" + LanServers.SCAN_PORT;
         String pair = host == null ? "—" : host + ":" + LanServers.PAIR_PORT;
         if (displayedEndpoints == null || !displayedEndpoints[0].equals(scan) || !displayedEndpoints[1].equals(pair)) {
             displayedEndpoints = new String[] {scan, pair};
             scannerEndpoint.setText(scan);
             pairingEndpoint.setText(pair);
+        }
+    }
+
+    private void copyGatewaySetup() {
+        GatewayService.Status state = GatewayService.status();
+        String host = localAddress();
+        if (host == null || state.fingerprint() == null || state.token() == null) {
+            render();
+            return;
+        }
+        String setup = Wire.gatewaySetup(host + ":" + LanServers.SCAN_PORT, state.fingerprint(), state.token());
+        ClipData clip = ClipData.newPlainText(getString(R.string.gateway_setup), setup);
+        var extras = new PersistableBundle();
+        extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+        clip.getDescription().setExtras(extras);
+        getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+        if (Build.VERSION.SDK_INT < 33) {
+            Toast.makeText(this, R.string.gateway_setup_copied, Toast.LENGTH_SHORT).show();
         }
     }
 

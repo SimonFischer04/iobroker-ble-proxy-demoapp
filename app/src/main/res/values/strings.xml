@@ -7,7 +7,10 @@
     <string name="start_gateway">Start gateway</string>
     <string name="pvvx_filters">Filter for pvvx, BTHome and MiBeacon</string>
     <string name="scanner_address">Remote scanner</string>
-    <string name="pairing_address">Secure pairing endpoint</string>
+    <string name="copy_gateway_setup">Copy setup for ble2</string>
+    <string name="gateway_setup">ble2 gateway setup</string>
+    <string name="gateway_setup_copied">Gateway setup copied</string>
+    <string name="pairing_address">Secure pairing endpoint (automatic)</string>
     <string name="certificate_fingerprint">TLS certificate fingerprint (SHA-256)</string>
     <string name="owner_token">Owner token</string>
     <string name="show_token">Show owner token</string>

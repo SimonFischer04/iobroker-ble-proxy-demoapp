@@ -58,6 +58,11 @@ def wait_for_ui(predicate, message):
     raise AssertionError(f"{message}. Visible labels: {labels}")
 
 
+def tap(node):
+    x1, y1, x2, y2 = (int(value) for value in re.findall(r"\d+", node.get("bounds", "")))
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+
 def start_gateway(apk):
     adb("install", "-g", apk)
     adb("shell", "svc", "bluetooth", "enable")
@@ -66,12 +71,16 @@ def start_gateway(apk):
     adb("shell", "wm", "dismiss-keyguard")
     adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
     button = wait_for_ui(lambda n: n.get("text", "").lower() == "start gateway", "Start button missing")
-    x1, y1, x2, y2 = (int(value) for value in re.findall(r"\d+", button.get("bounds", "")))
-    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+    tap(button)
 
     fingerprint = wait_for_ui(
         lambda n: re.fullmatch(r"[a-f0-9]{64}", n.get("text", "")), "TLS fingerprint missing"
     ).get("text")
+    copy = wait_for_ui(
+        lambda n: n.get("text", "").lower() == "copy setup for ble2" and n.get("enabled") == "true",
+        "Copy setup button unavailable",
+    )
+    tap(copy)
     prefs = ET.fromstring(adb("exec-out", "run-as", PACKAGE, "cat", "shared_prefs/pairing_identity.xml"))
     token = prefs.findtext("string[@name='owner_token']")
     if not token or not re.fullmatch(r"[a-f0-9]{64}", token):

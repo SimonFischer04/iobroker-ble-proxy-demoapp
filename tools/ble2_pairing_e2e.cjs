@@ -26,7 +26,7 @@ tests.integration(adapterDir, {
             sendToAdapter(harness, `dm:${command}`, message, timeout);
 
         suite("Android emulator pairing via Device Manager setup", (getHarness) => {
-            it("saves two Android gateways using Add device", async function () {
+            it("imports two Android gateway setups using Add device", async function () {
                 this.timeout(60_000);
                 const harness = getHarness();
                 await startAdapter(harness);
@@ -35,8 +35,8 @@ tests.integration(adapterDir, {
                 assert.equal(instance.apiVersion, "v3");
                 assert.ok(instance.actions.some(({ id, title }) => id === "addDevice" && title === "Add device"));
                 for (const gateway of [
-                    { endpoint: scanner, fingerprint, token },
-                    { endpoint: secondScanner, fingerprint: "a".repeat(64), token: "b".repeat(64) },
+                    { scanner, fingerprint, token },
+                    { scanner: secondScanner, fingerprint: "a".repeat(64), token: "b".repeat(64) },
                 ]) {
                     const picker = await send("instanceAction", { actionId: "addDevice" });
                     assert.equal(picker.type, "form");
@@ -47,7 +47,7 @@ tests.integration(adapterDir, {
                     assert.equal(form.form.title, "Add remote gateway");
                     const saved = await send("actionProgress", {
                         origin: form.origin,
-                        data: { ...gateway, android: true },
+                        data: { androidSetup: JSON.stringify({ format: "ble-proxy-setup/1", ...gateway }) },
                     });
                     assert.deepEqual(saved.result, { refresh: true });
                 }
