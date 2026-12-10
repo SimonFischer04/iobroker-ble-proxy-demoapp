@@ -13,6 +13,8 @@ const { allowNewDevices, sendToAdapter, startAdapter, waitForValue } =
 const { address, pin, fingerprint, token, scannerPort } =
     JSON.parse(readFileSync(0, "utf8"));
 const scanner = `127.0.0.1:${scannerPort}`;
+const secondScanner = `127.0.0.2:${scannerPort}`;
+const gatewayId = `server:${scanner}`;
 
 tests.integration(adapterDir, {
     controllerVersion: "7.2.2",
@@ -25,10 +27,11 @@ tests.integration(adapterDir, {
                 await startAdapter(harness, {
                     plugins: "atc",
                     pvvxFirmwareCheck: false,
-                    remoteServers: scanner,
-                    androidPairingGateway: `server:${scanner}`,
-                    androidPairingFingerprint: fingerprint,
-                    androidPairingToken: token,
+                    remoteServers: `${scanner}\n${secondScanner}`,
+                    androidPairingProfiles: JSON.stringify([
+                        { gatewayId, fingerprint, token },
+                        { gatewayId: `server:${secondScanner}`, fingerprint: "a".repeat(64), token: "b".repeat(64) },
+                    ]),
                 });
                 await allowNewDevices(harness);
                 const readings = { temperature: 26.01, humidity: 58.34, battery: 88, batteryVoltage: 2.985 };
@@ -36,10 +39,29 @@ tests.integration(adapterDir, {
                     waitForValue(harness, `${address}.${field}`, value, 30_000)
                 ));
 
-                // This is the sendTo command used by the Admin pairing button.
-                const result = await sendToAdapter(harness, "pairAndroidDevice", { address, pin });
-                assert.deepEqual(result, { result: "Pairing started." });
-                await waitForValue(harness, "info.androidPairing", "Thermometer paired.", 60_000);
+                const send = (command, message, timeout) =>
+                    sendToAdapter(harness, `dm:${command}`, message, timeout);
+                assert.equal((await send("instanceInfo", {})).apiVersion, "v3");
+                const devices = await send("loadDevices", {});
+                assert.deepEqual(devices.add.map((device) => device.id), [gatewayId, `server:${secondScanner}`]);
+                assert.ok(devices.add.every((device) => device.actions.some((action) => action.id === "pair")));
+
+                // Follow the same action and dialogs as the gateway card in Device Manager.
+                const form = await send("deviceAction", { deviceId: gatewayId, actionId: "pair" });
+                assert.equal(form.type, "form");
+                const advance = (message = {}, timeout) =>
+                    send("actionProgress", { origin: form.origin, ...message }, timeout);
+                const progress = await advance({ data: { address, pin } });
+                assert.equal(progress.type, "progress");
+                assert.equal(progress.progress.open, true);
+                const finished = await advance({}, 60_000);
+                assert.equal(finished.type, "progress");
+                assert.equal(finished.progress.open, false);
+                const status = await advance();
+                assert.equal(status.type, "message");
+                assert.equal(status.message, "Thermometer paired.");
+                const result = await advance();
+                assert.equal(result.type, "result");
             });
         });
     },

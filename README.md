@@ -25,9 +25,11 @@ The default scanner filters cover pvvx/ATC (`181a`), BTHome (`fcd2`), and Xiaomi
 
 ## Pair a thermometer from ioBroker
 
-1. Add the phone as a remote scanner and save the `ble2` settings.
-2. In a version of `ble2` with the **Android BLE proxy** tab, select the Android scanner. Copy the TLS fingerprint and owner token from the app into the tab and save these settings once.
-3. Enter the Bluetooth MAC address and six-digit PIN in the same tab and select **Pair thermometer**. Check the **Android pairing status**.
+1. In Device Manager, open the `ble2` instance and choose **Add remote gateway**. Enter the remote scanner address shown in the app.
+2. Enable **Android PIN pairing** and save the TLS fingerprint and owner token shown by the app. Repeat for each Android phone.
+3. Use **Pair thermometer** on the desired gateway's card and enter the Bluetooth MAC address and six-digit PIN.
+
+The **Android BLE proxy** tab in the instance settings also supports pairing through a single selected scanner.
 
 The secure control port is `8735`. The fingerprint and owner token stay the same across restarts. The TLS private key stays in Android Keystore. The adapter checks the certificate fingerprint before sending the token or PIN.
 
@@ -46,7 +48,7 @@ This prototype covers scanning and pairing. GATT reads and writes and pvvx OTA t
 
 ## Emulator test
 
-GitHub Actions boots an API 36 emulator, installs the APK, and starts the gateway. Bumble and Android netsim simulate a pvvx thermometer with a passkey. The test starts a real `ble2` instance in an isolated ioBroker installation and verifies that it decodes the thermometer's readings. It then invokes the same pairing command as the Admin button. The test requires a successful pairing status in `ble2` and an authenticated BLE bond on the simulated thermometer.
+GitHub Actions boots an API 36 emulator, installs the APK, and starts the gateway. Bumble and Android netsim simulate a pvvx thermometer with a passkey. A real `ble2` instance decodes the thermometer's readings and pairs it through the selected Device Manager gateway. The test checks the success message and the authenticated BLE bond on the simulated thermometer.
 
 The workflow builds a pinned `ble2` revision with the Android pairing support from [ble2 PR #131](https://github.com/SimonFischer04/ioBroker.ble2/pull/131).
 

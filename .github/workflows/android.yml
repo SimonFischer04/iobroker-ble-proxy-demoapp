@@ -44,7 +44,7 @@ jobs:
         with:
           repository: SimonFischer04/ioBroker.ble2
           # Pairing implementation from ioBroker.ble2 PR #131.
-          ref: 6c16d0af81a0b9933489dbac45a29438987a0cd8
+          ref: 07d58fb3546c80e239d8d582f875984a6130c230
           path: .ci/ble2
           persist-credentials: false
       - uses: actions/setup-node@v4
