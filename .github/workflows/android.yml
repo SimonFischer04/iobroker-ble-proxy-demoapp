@@ -55,46 +55,26 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check out ble2 with Android pairing
+      - name: Select the live ble2 branch
+        id: ble2-ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ref=$(gh api repos/SimonFischer04/ioBroker.ble2/pulls/131 \
+            --jq 'if .state == "open" then "refs/pull/131/head" else "refs/heads/" + .base.ref end')
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - name: Check out ble2
         uses: actions/checkout@v4
         with:
           repository: SimonFischer04/ioBroker.ble2
-          # Pairing implementation from ioBroker.ble2 PR #131.
-          ref: 0bada667e00b2d22b59c4cb29b93e64a08ee4d5e
+          ref: ${{ steps.ble2-ref.outputs.ref }}
           path: .ci/ble2
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: .ci/ble2/package-lock.json
-      - name: Build ble2
-        working-directory: .ci/ble2
-        run: |
-          # The test uses Android Bluetooth through TCP, so the local HCI driver needs no native build.
-          npm ci --ignore-scripts
-          npm run build
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: android-actions/setup-android@v3
-        with:
-          cmdline-tools-version: '16111833'
-          packages: platform-tools
-          log-accepted-android-sdk-licenses: false
       - uses: actions/download-artifact@v4
         with:
           name: iobroker-ble-proxy-demo-debug
-      - run: python3 -m pip install "bumble[android]==0.0.236"
-      - run: sudo chmod a+rw /dev/kvm
-      - uses: reactivecircus/android-emulator-runner@v2
+      - uses: ./.github/actions/pairing-test
         with:
-          api-level: 36
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          script: python3 tools/emulator_smoke.py app-debug.apk .ci/ble2
+          app-directory: .
+          ble2-directory: .ci/ble2
+          apk: app-debug.apk

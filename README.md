@@ -54,6 +54,8 @@ This prototype covers scanning and pairing. GATT reads and writes and pvvx OTA t
 
 GitHub Actions boots an API 36 emulator, installs the APK, and starts the gateway. Bumble and Android netsim simulate a pvvx thermometer with a passkey. The test imports two Android gateway setups through Device Manager, then starts `ble2` with the saved settings. It checks the decoded readings, the pairing message from the selected gateway, and the authenticated BLE bond on the simulated thermometer.
 
+The app and ble2 workflows both run this test. Each workflow tests the revision that triggered it and checks out the latest revision of the companion repository. While the Android gateway pull requests are open, the workflows use their live heads for the companion checkouts. After they close, the workflows use the companion repository's target branch.
+
 The workflow builds a pinned `ble2` revision with the Android pairing support from [ble2 PR #131](https://github.com/SimonFischer04/ioBroker.ble2/pull/131).
 
 ## Control protocol
