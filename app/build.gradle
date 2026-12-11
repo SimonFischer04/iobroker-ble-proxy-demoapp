@@ -10,8 +10,17 @@ android {
         applicationId 'com.simonfischer04.bleproxydemo'
         minSdk 26
         targetSdk 36
-        versionCode 1
+        versionCode providers.gradleProperty('androidVersionCode').map { Integer.parseInt(it) }.getOrElse(2)
         versionName '0.1.0'
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    def debugKeystore = providers.gradleProperty('androidDebugKeystore').orNull
+    if (debugKeystore != null) {
+        signingConfigs.debug.storeFile = file(debugKeystore)
     }
 
     compileOptions {

@@ -13,23 +13,29 @@ python3 -m unittest discover -s tools
 
 The APK is `app/build/outputs/apk/debug/app-debug.apk`. Install it on a physical BLE-capable Android device running Android 8.0 or later. Grant the Bluetooth permissions when prompted. Allow precise location to let Android include location-sensitive beacon packets in the results. The app uses no location service and sends no location coordinates. Some older Android versions also require Location to be enabled for BLE scanning.
 
+GitHub Actions assigns a higher `versionCode` to each workflow run. Rebuilds of the same run increase its attempt number. For local builds you can set `-PandroidVersionCode=NUMBER`. Android updates also require the same signing key. To keep CI builds signed with your existing Android debug keystore, add that keystore as the Base64 repository secret `ANDROID_DEBUG_KEYSTORE_BASE64`.
+
 ## Use as a scanner
 
 1. Open the app and press **Start gateway**. The service keeps running with an Android notification and can be stopped from the notification or the app.
-2. Add the **Remote scanner** address shown in the app to the **Remote scan servers** setting in `ble2`. Use the phone and ioBroker host on the same trusted LAN.
+2. In the `ble2` instance settings, open **Bridges → Add device**, choose **Remote gateway**, and enter the **Remote scanner** address shown in the app. Use the phone and ioBroker host on the same trusted LAN.
 3. Enable the matching decoder in `ble2` and enable **Accept new devices** if the thermometer is new there. **ATC1441 and PVVX** decodes the Custom and ATC formats. The **BTHome** decoder uses the separate bindkey for encrypted BTHome advertisements.
 
 The server at TCP port `8734` emits the same newline-delimited `driverState`, `connected`, `disconnected`, and `discover` messages as `blerp.js`. It serves one scanner client at a time. The scan stream has the same plaintext, read-only behavior as the existing remote scanner. Use this port on a trusted LAN.
 
 The default scanner filters cover pvvx/ATC (`181a`), BTHome (`fcd2`), and Xiaomi MiBeacon (`fe95`). These filters allow Android to scan for those services with the display off. Background reliability still depends on the phone and its power settings. Uncheck the filter before starting the service for general discovery with the display on.
 
-## Pair a thermometer from ioBroker
+## Pair a Bluetooth device from ioBroker
 
-1. Add the phone as a remote scanner and save the `ble2` settings.
-2. In a version of `ble2` with the **Android BLE proxy** tab, select the Android scanner. Copy the TLS fingerprint and owner token from the app into the tab and save these settings once.
-3. Enter the Bluetooth MAC address and six-digit PIN in the same tab and select **Pair thermometer**. Check the **Android pairing status**.
+1. Start the gateway in the Android app and tap **Copy setup for ble2**.
+2. In the `ble2` instance settings, open **Bridges → Add device**, select **Remote gateway**, and paste the copied value into **Android gateway setup**. Saving enters the scanner address and enables PIN pairing with the phone's certificate fingerprint and owner token. Repeat for each phone.
+3. Use **Pair Bluetooth device** on the desired gateway's card and enter the Bluetooth MAC address and six-digit PIN.
 
-The secure control port is `8735`. The fingerprint and owner token stay the same across restarts. The TLS private key stays in Android Keystore. The adapter checks the certificate fingerprint before sending the token or PIN.
+For manual setup, enter the **Remote scanner** address on port `8734`, enable **Android PIN pairing**, and enter the fingerprint and token. The adapter uses secure control port `8735` automatically. The fingerprint and owner token stay the same across restarts. The TLS private key stays in Android Keystore. The adapter checks the certificate fingerprint before sending the token or PIN.
+
+You can take a screenshot of the scan status and addresses while the owner token is hidden.
+
+**Diagnostics** shows the two active TCP clients, the active Android bond attempt, the last advertisement, and a timestamped log of the latest 100 gateway events. **Copy log** includes bond transitions and PIN delivery results. The log omits PINs and owner tokens.
 
 The app can attempt pairing for devices seen during the last five minutes. An existing bond returns `already_bonded`. During a new attempt the app reports the pairing variant, whether the public PIN API accepted submission, and the final bond state separately.
 
@@ -46,7 +52,11 @@ This prototype covers scanning and pairing. GATT reads and writes and pvvx OTA t
 
 ## Emulator test
 
-GitHub Actions boots an API 36 emulator, installs the APK and starts the gateway. The smoke test uses Bumble and Android netsim to simulate a pvvx-style BLE advertisement and a passkey pairing request. The Python code under `tools/` is for test automation and protocol diagnostics.
+GitHub Actions boots an API 36 emulator, installs the APK, and starts the gateway. Bumble and Android netsim simulate a pvvx thermometer with a passkey. The test imports two Android gateway setups through Device Manager, then starts `ble2` with the saved settings. It checks the decoded readings, the pairing message from the selected gateway, and the authenticated BLE bond on the simulated thermometer.
+
+The app and ble2 workflows both run this test. Each workflow tests the revision that triggered it and checks out the latest revision of the companion repository. While the Android gateway pull requests are open, the workflows use their live heads for the companion checkouts. After they close, the workflows use the companion repository's target branch.
+
+The workflow builds a pinned `ble2` revision with the Android pairing support from [ble2 PR #131](https://github.com/SimonFischer04/ioBroker.ble2/pull/131).
 
 ## Control protocol
 

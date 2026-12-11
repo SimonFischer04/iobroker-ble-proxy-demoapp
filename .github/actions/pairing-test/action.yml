@@ -1,0 +1,60 @@
+name: Test Android gateway pairing
+description: Run the Android gateway and ble2 against a virtual pvvx peripheral
+inputs:
+  app-directory:
+    description: Path to the app checkout
+    required: true
+  ble2-directory:
+    description: Path to the ble2 checkout
+    required: true
+  apk:
+    description: Path to an existing APK, or empty to build one
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+        cache: npm
+        cache-dependency-path: ${{ inputs.ble2-directory }}/package-lock.json
+    - name: Build ble2
+      working-directory: ${{ inputs.ble2-directory }}
+      shell: bash
+      run: |
+        npm ci --ignore-scripts
+        npm run build
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+    - if: inputs.apk == ''
+      uses: gradle/actions/setup-gradle@v4
+    - uses: android-actions/setup-android@v3
+      with:
+        cmdline-tools-version: '16111833'
+        packages: ${{ inputs.apk == '' && 'platform-tools platforms;android-36 build-tools;36.0.0' || 'platform-tools' }}
+        log-accepted-android-sdk-licenses: false
+    - name: Build the emulator APK
+      if: inputs.apk == ''
+      working-directory: ${{ inputs.app-directory }}
+      shell: bash
+      run: ./gradlew :app:assembleDebug
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - shell: bash
+      run: python3 -m pip install "bumble[android]==0.0.236"
+    - shell: bash
+      run: sudo chmod a+rw /dev/kvm
+    - uses: reactivecircus/android-emulator-runner@v2
+      env:
+        SMOKE_SCRIPT: ${{ inputs.app-directory }}/tools/emulator_smoke.py
+        SMOKE_APK: ${{ inputs.apk || format('{0}/app/build/outputs/apk/debug/app-debug.apk', inputs.app-directory) }}
+        BLE2_DIR: ${{ inputs.ble2-directory }}
+      with:
+        api-level: 36
+        target: google_apis
+        arch: x86_64
+        profile: pixel_6
+        script: python3 "$SMOKE_SCRIPT" "$SMOKE_APK" "$BLE2_DIR"

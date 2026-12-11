@@ -2,15 +2,19 @@
 
 import asyncio
 import json
+import os
+from pathlib import Path
 import re
-import socket
+import struct
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 
 from bumble.device import Device
 from bumble.hci import Address
+from bumble.keys import MemoryKeyStore
 from bumble.pairing import PairingConfig, PairingDelegate
 from bumble.transport import open_transport
 
@@ -23,7 +27,7 @@ PASSKEY = "123456"
 PVVX_DATA = "F5F4F3F2F1F0290ACA16A90B582B01"
 ADVERTISEMENT = bytes.fromhex("02010612161A18" + PVVX_DATA)
 SCANNER_PORT = 18734
-PAIR_PORT = 18735
+PAIR_PORT = 8735
 
 
 class TestPasskey(PairingDelegate):
@@ -55,6 +59,24 @@ def wait_for_ui(predicate, message):
     raise AssertionError(f"{message}. Visible labels: {labels}")
 
 
+def tap(node):
+    x1, y1, x2, y2 = (int(value) for value in re.findall(r"\d+", node.get("bounds", "")))
+    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+
+def check_screenshot():
+    # API 36 screencap emits a four-word header followed by RGBA pixels.
+    screenshot = subprocess.check_output(["adb", "exec-out", "screencap"], timeout=30)
+    width, height, _, _ = struct.unpack_from("<4I", screenshot)
+    assert len(screenshot) == 16 + width * height * 4
+    points = [16 + (y * width + x) * 4
+              for x in (width // 5, width // 2, width * 4 // 5)
+              for y in (height // 3, height // 2, height * 2 // 3)]
+    assert any(sum(screenshot[i:i + 3]) > 600 for i in points), (
+        "Android blocked the screenshot while the owner token was hidden"
+    )
+
+
 def start_gateway(apk):
     adb("install", "-g", apk)
     adb("shell", "svc", "bluetooth", "enable")
@@ -63,42 +85,28 @@ def start_gateway(apk):
     adb("shell", "wm", "dismiss-keyguard")
     adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
     button = wait_for_ui(lambda n: n.get("text", "").lower() == "start gateway", "Start button missing")
-    x1, y1, x2, y2 = (int(value) for value in re.findall(r"\d+", button.get("bounds", "")))
-    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+    tap(button)
 
     fingerprint = wait_for_ui(
         lambda n: re.fullmatch(r"[a-f0-9]{64}", n.get("text", "")), "TLS fingerprint missing"
     ).get("text")
+    check_screenshot()
+    copy = wait_for_ui(
+        lambda n: n.get("text", "").lower() == "copy setup for ble2" and n.get("enabled") == "true",
+        "Copy setup button unavailable",
+    )
+    tap(copy)
     prefs = ET.fromstring(adb("exec-out", "run-as", PACKAGE, "cat", "shared_prefs/pairing_identity.xml"))
     token = prefs.findtext("string[@name='owner_token']")
     if not token or not re.fullmatch(r"[a-f0-9]{64}", token):
         raise AssertionError("Owner token missing from the debug app")
 
-    adb("forward", f"tcp:{SCANNER_PORT}", "tcp:8734")
-    adb("forward", f"tcp:{PAIR_PORT}", "tcp:8735")
+    adb("forward", "--no-rebind", f"tcp:{SCANNER_PORT}", "tcp:8734")
+    adb("forward", "--no-rebind", f"tcp:{PAIR_PORT}", "tcp:8735")
     return fingerprint, token
 
 
-def check_scanner():
-    states = set()
-    with socket.create_connection(("127.0.0.1", SCANNER_PORT), timeout=10) as client:
-        with client.makefile("rb") as messages:
-            deadline = time.monotonic() + 35
-            while time.monotonic() < deadline:
-                frame = json.loads(messages.readline())
-                states.add((frame["type"], frame.get("driverState")))
-                peripheral = frame.get("peripheral", {})
-                if peripheral.get("address") == ADDRESS.lower():
-                    expected = {"uuid": "181a", "data": {"type": "Buffer", "data": list(bytes.fromhex(PVVX_DATA))}}
-                    assert ("driverState", "poweredOn") in states, states
-                    assert ("connected", None) in states, states
-                    assert expected in peripheral["advertisement"]["serviceData"], peripheral
-                    print("Android BLE scan forwarded the virtual thermometer's full pvvx packet", flush=True)
-                    return
-    raise AssertionError(f"No pvvx packet was forwarded by the emulator. Scanner states: {states}")
-
-
-def check_pairing(fingerprint, token):
+def check_pairing_endpoint(fingerprint, token):
     request = {"protocol": PROTOCOL, "command": "status", "token": token}
     reply = exchange("127.0.0.1", PAIR_PORT, fingerprint, request)
     assert reply == {"ok": True, "protocol": PROTOCOL, "androidApi": 36, "pinVariant": 0}, reply
@@ -106,34 +114,66 @@ def check_pairing(fingerprint, token):
     reply = exchange("127.0.0.1", PAIR_PORT, fingerprint, request | {"token": "0" * 64})
     assert reply == {"ok": False, "error": "unauthorized"}, reply
 
-    reply = exchange("127.0.0.1", PAIR_PORT, fingerprint,
-                     request | {"command": "pair", "address": ADDRESS, "pin": PASSKEY})
-    print("Android pairing result:", json.dumps(reply), flush=True)
-    assert isinstance(reply.get("pairingVariant"), int), reply
-    if reply.get("pinDelivery") == "submitted":
-        assert reply.get("state") == "bonded" and reply.get("ok") is True, reply
-    else:
-        # The system may require UI confirmation. The result must identify it.
-        assert reply.get("pinDelivery") in {"system_dialog", "platform_rejected"}, reply
-        assert reply.get("state") in {"not_bonded", "timed_out"} and reply.get("ok") is False, reply
+def run_ble2_test(adapter_dir, fingerprint, token):
+    adapter_dir = Path(adapter_dir).resolve()
+    test = Path(__file__).with_name("ble2_pairing_e2e.cjs").resolve()
+    config = {
+        "address": ADDRESS.lower(),
+        "pin": PASSKEY,
+        "fingerprint": fingerprint,
+        "token": token,
+        "scannerPort": SCANNER_PORT,
+    }
+    with tempfile.TemporaryDirectory(prefix="ble2-emulator-") as test_dir:
+        subprocess.run(
+            ["node", str(adapter_dir / "node_modules/mocha/bin/mocha.js"),
+             "--no-config", "--no-package", "--exit", "--fail-zero",
+             "--grep", "Android emulator pairing", str(test)],
+            cwd=adapter_dir,
+            input=json.dumps(config),
+            env=os.environ | {"TMPDIR": test_dir},
+            text=True,
+            check=True,
+            timeout=420,
+        )
 
 
-async def main(apk):
+async def main(apk, adapter_dir):
     fingerprint, token = await asyncio.to_thread(start_gateway, apk)
+    await asyncio.to_thread(check_pairing_endpoint, fingerprint, token)
     async with await open_transport("android-netsim:name=pvvx-fixture") as transport:
         device = Device.with_hci("pvvx-fixture", Address(ADDRESS), transport.source, transport.sink)
+        keystore = MemoryKeyStore()
+        device.keystore = keystore
         device.pairing_config_factory = lambda _: PairingConfig(
             sc=True, mitm=True, bonding=True, delegate=TestPasskey(PairingDelegate.DISPLAY_OUTPUT_ONLY)
         )
         await device.power_on()
         await device.start_advertising(advertising_data=ADVERTISEMENT, auto_restart=True)
-        await asyncio.to_thread(check_scanner)
-        await asyncio.to_thread(check_pairing, fingerprint, token)
+        await asyncio.to_thread(run_ble2_test, adapter_dir, fingerprint, token)
+        bonds = await keystore.get_all()
+        assert any(keys.ltk and keys.ltk.authenticated for _, keys in bonds), (
+            "The simulated thermometer did not store an authenticated BLE bond"
+        )
+        await asyncio.to_thread(check_diagnostics)
+        print("Virtual thermometer confirmed an authenticated bond with Android", flush=True)
+
+
+def check_diagnostics():
+    button = wait_for_ui(lambda n: n.get("text", "").lower() == "diagnostics", "Diagnostics button missing")
+    tap(button)
+    wait_for_ui(
+        lambda n: all(message in n.get("text", "") for message in (
+            "Scanner client connected", "Secure pairing client connected", "Android bond state",
+            "Bond result for", "bonded, PIN submitted",
+        )),
+        "Diagnostics log is missing scanner or pairing events",
+    )
 
 
 if __name__ == "__main__":
     try:
-        asyncio.run(main(sys.argv[1]))
+        asyncio.run(main(sys.argv[1], sys.argv[2]))
     except Exception:
         print(adb("logcat", "-d", "-s", "BleProxyTls:D", "AndroidRuntime:E"), flush=True)
         raise

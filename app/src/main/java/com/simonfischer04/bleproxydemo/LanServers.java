@@ -36,7 +36,7 @@ final class LanServers implements Closeable {
     private boolean scannerHasClient;
 
     LanServers(ProxyIdentity identity, Function<String, BluetoothDevice> findDevice,
-               PairingController controller) throws IOException {
+               PairingController controller, GatewayDiagnostics diagnostics) throws IOException {
         SSLServerSocket secure = (SSLServerSocket) identity.tls().getServerSocketFactory()
                 .createServerSocket();
         try {
@@ -44,13 +44,14 @@ final class LanServers implements Closeable {
                     .filter(protocol -> protocol.equals("TLSv1.3") || protocol.equals("TLSv1.2"))
                     .toArray(String[]::new));
             bind(secure, PAIR_PORT);
-            scanner = new SingleClientServer(bind(new ServerSocket(), SCAN_PORT), "ble-scanner", this::scan);
+            scanner = new SingleClientServer(bind(new ServerSocket(), SCAN_PORT), "ble-scanner",
+                    GatewayDiagnostics.Channel.SCANNER, diagnostics, this::scan);
         } catch (IOException | RuntimeException error) {
             secure.close();
             throw error;
         }
-        pairing = new SingleClientServer(secure, "ble-pairing",
-                client -> handlePairing((SSLSocket) client, identity, findDevice, controller));
+        pairing = new SingleClientServer(secure, "ble-pairing", GatewayDiagnostics.Channel.PAIRING,
+                diagnostics, client -> handlePairing((SSLSocket) client, identity, findDevice, controller, diagnostics));
     }
 
     private static ServerSocket bind(ServerSocket socket, int port) throws IOException {
@@ -132,11 +133,13 @@ final class LanServers implements Closeable {
 
     private static void handlePairing(SSLSocket client, ProxyIdentity identity,
                                       Function<String, BluetoothDevice> findDevice,
-                                      PairingController controller) throws IOException, InterruptedException {
+                                      PairingController controller, GatewayDiagnostics diagnostics)
+            throws IOException, InterruptedException {
         client.setSoTimeout(8_000);
         try {
             client.startHandshake();
         } catch (IOException error) {
+            diagnostics.event("Secure pairing TLS handshake failed");
             Log.d("BleProxyTls", "Pairing control handshake failed", error);
             throw error;
         }
@@ -144,16 +147,20 @@ final class LanServers implements Closeable {
         try {
             var input = new BufferedInputStream(client.getInputStream());
             var request = new JSONObject(Wire.readLine(input, 4096));
-            response = handleCommand(request, identity, findDevice, controller);
+            response = handleCommand(request, identity, findDevice, controller, diagnostics);
         } catch (JSONException error) {
             response = error("invalid_request");
+        }
+        if (response.has("error")) {
+            diagnostics.event("Secure pairing request failed: " + response.optString("error"));
         }
         Wire.writeLine(client.getOutputStream(), response.toString());
     }
 
     private static JSONObject handleCommand(JSONObject request, ProxyIdentity identity,
                                             Function<String, BluetoothDevice> findDevice,
-                                            PairingController controller) throws InterruptedException {
+                                            PairingController controller, GatewayDiagnostics diagnostics)
+            throws InterruptedException {
         if (!(request.opt("token") instanceof String token) || !identity.authenticates(token)) {
             return error("unauthorized");
         }
@@ -161,6 +168,7 @@ final class LanServers implements Closeable {
             return error("unknown_protocol");
         }
         if ("status".equals(request.opt("command"))) {
+            diagnostics.event("Secure pairing status requested");
             return Wire.object("ok", true, "protocol", Wire.PAIRING_PROTOCOL,
                     "androidApi", Build.VERSION.SDK_INT, "pinVariant", BluetoothDevice.PAIRING_VARIANT_PIN);
         }
@@ -177,7 +185,8 @@ final class LanServers implements Closeable {
             return error("device_not_seen");
         }
         try {
-            var result = controller.pair(device, pin).get(PairingController.TIMEOUT_MS + 1000, TimeUnit.MILLISECONDS);
+            var result = controller.pair(device, normalized, pin)
+                    .get(PairingController.TIMEOUT_MS + 1000, TimeUnit.MILLISECONDS);
             boolean bonded = result.state().equals("bonded") || result.state().equals("already_bonded");
             return Wire.object("ok", bonded, "address", normalized, "state", result.state(),
                     "pinDelivery", result.pinDelivery(),
@@ -207,10 +216,15 @@ final class LanServers implements Closeable {
     private static final class SingleClientServer {
         private final ServerSocket socket;
         private final Thread thread;
+        private final GatewayDiagnostics.Channel channel;
+        private final GatewayDiagnostics diagnostics;
         private Socket client;
 
-        SingleClientServer(ServerSocket socket, String name, Session session) {
+        SingleClientServer(ServerSocket socket, String name, GatewayDiagnostics.Channel channel,
+                           GatewayDiagnostics diagnostics, Session session) {
             this.socket = socket;
+            this.channel = channel;
+            this.diagnostics = diagnostics;
             thread = new Thread(() -> serve(session), name);
         }
 
@@ -227,7 +241,13 @@ final class LanServers implements Closeable {
                         }
                         client = next;
                     }
-                    session.run(next);
+                    String peer = next.getRemoteSocketAddress().toString();
+                    diagnostics.connected(channel, peer);
+                    try {
+                        session.run(next);
+                    } finally {
+                        diagnostics.disconnected(channel, peer);
+                    }
                 } catch (IOException ignored) {
                     // A client can disappear or fail TLS independently of the listener.
                 } catch (InterruptedException stopped) {
