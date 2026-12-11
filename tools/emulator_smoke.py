@@ -155,7 +155,20 @@ async def main(apk, adapter_dir):
         assert any(keys.ltk and keys.ltk.authenticated for _, keys in bonds), (
             "The simulated thermometer did not store an authenticated BLE bond"
         )
+        await asyncio.to_thread(check_diagnostics)
         print("Virtual thermometer confirmed an authenticated bond with Android", flush=True)
+
+
+def check_diagnostics():
+    button = wait_for_ui(lambda n: n.get("text", "").lower() == "diagnostics", "Diagnostics button missing")
+    tap(button)
+    wait_for_ui(
+        lambda n: all(message in n.get("text", "") for message in (
+            "Scanner client connected", "Secure pairing client connected", "Android bond state",
+            "Bond result for", "bonded, PIN submitted",
+        )),
+        "Diagnostics log is missing scanner or pairing events",
+    )
 
 
 if __name__ == "__main__":

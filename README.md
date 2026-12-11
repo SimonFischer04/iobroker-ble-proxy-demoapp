@@ -13,25 +13,29 @@ python3 -m unittest discover -s tools
 
 The APK is `app/build/outputs/apk/debug/app-debug.apk`. Install it on a physical BLE-capable Android device running Android 8.0 or later. Grant the Bluetooth permissions when prompted. Allow precise location to let Android include location-sensitive beacon packets in the results. The app uses no location service and sends no location coordinates. Some older Android versions also require Location to be enabled for BLE scanning.
 
+GitHub Actions assigns a higher `versionCode` to each workflow run. Rebuilds of the same run increase its attempt number. For local builds you can set `-PandroidVersionCode=NUMBER`. Android updates also require the same signing key. To keep CI builds signed with your existing Android debug keystore, add that keystore as the Base64 repository secret `ANDROID_DEBUG_KEYSTORE_BASE64`.
+
 ## Use as a scanner
 
 1. Open the app and press **Start gateway**. The service keeps running with an Android notification and can be stopped from the notification or the app.
-2. In the `ble2` instance settings, open **Devices → Add device**, choose **Remote gateway**, and enter the **Remote scanner** address shown in the app. Use the phone and ioBroker host on the same trusted LAN.
+2. In the `ble2` instance settings, open **Bridges → Add device**, choose **Remote gateway**, and enter the **Remote scanner** address shown in the app. Use the phone and ioBroker host on the same trusted LAN.
 3. Enable the matching decoder in `ble2` and enable **Accept new devices** if the thermometer is new there. **ATC1441 and PVVX** decodes the Custom and ATC formats. The **BTHome** decoder uses the separate bindkey for encrypted BTHome advertisements.
 
 The server at TCP port `8734` emits the same newline-delimited `driverState`, `connected`, `disconnected`, and `discover` messages as `blerp.js`. It serves one scanner client at a time. The scan stream has the same plaintext, read-only behavior as the existing remote scanner. Use this port on a trusted LAN.
 
 The default scanner filters cover pvvx/ATC (`181a`), BTHome (`fcd2`), and Xiaomi MiBeacon (`fe95`). These filters allow Android to scan for those services with the display off. Background reliability still depends on the phone and its power settings. Uncheck the filter before starting the service for general discovery with the display on.
 
-## Pair a thermometer from ioBroker
+## Pair a Bluetooth device from ioBroker
 
 1. Start the gateway in the Android app and tap **Copy setup for ble2**.
-2. In the `ble2` instance settings, open **Devices → Add device**, select **Remote gateway**, and paste the copied value into **Android gateway setup**. Saving enters the scanner address and enables PIN pairing with the phone's certificate fingerprint and owner token. Repeat for each phone.
-3. Use **Pair thermometer** on the desired gateway's card and enter the Bluetooth MAC address and six-digit PIN.
+2. In the `ble2` instance settings, open **Bridges → Add device**, select **Remote gateway**, and paste the copied value into **Android gateway setup**. Saving enters the scanner address and enables PIN pairing with the phone's certificate fingerprint and owner token. Repeat for each phone.
+3. Use **Pair Bluetooth device** on the desired gateway's card and enter the Bluetooth MAC address and six-digit PIN.
 
 For manual setup, enter the **Remote scanner** address on port `8734`, enable **Android PIN pairing**, and enter the fingerprint and token. The adapter uses secure control port `8735` automatically. The fingerprint and owner token stay the same across restarts. The TLS private key stays in Android Keystore. The adapter checks the certificate fingerprint before sending the token or PIN.
 
 You can take a screenshot of the scan status and addresses while the owner token is hidden.
+
+**Diagnostics** shows the two active TCP clients, the active Android bond attempt, the last advertisement, and a timestamped log of the latest 100 gateway events. **Copy log** includes bond transitions and PIN delivery results. The log omits PINs and owner tokens.
 
 The app can attempt pairing for devices seen during the last five minutes. An existing bond returns `already_bonded`. During a new attempt the app reports the pairing variant, whether the public PIN API accepted submission, and the final bond state separately.
 

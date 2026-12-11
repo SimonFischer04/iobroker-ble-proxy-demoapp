@@ -87,9 +87,19 @@ tests.integration(adapterDir, {
                 assert.deepEqual(scanners.map((device) => device.id), [gatewayId, `server:${secondScanner}`]);
                 assert.ok(scanners.every((device) => device.actions.some((action) => action.id === "pair")));
 
+                const topology = await sendToAdapter(harness, "getBluetoothTopology", {});
+                assert.equal(topology.error, null);
+                assert.deepEqual(
+                    topology.result.bridges.map(({ id, kind }) => [id, kind]),
+                    [[gatewayId, "android"], [`server:${secondScanner}`, "android"]],
+                );
+                const reception = topology.result.devices.find((device) => device.address === address);
+                assert.ok(reception?.gateways.some(({ id }) => id === gatewayId));
+
                 // Follow the same action and dialogs as the gateway card in Device Manager.
                 const form = await send("deviceAction", { deviceId: gatewayId, actionId: "pair" });
                 assert.equal(form.type, "form");
+                assert.equal(form.form.title, "Pair Bluetooth device");
                 const advance = (message = {}, timeout) =>
                     send("actionProgress", { origin: form.origin, ...message }, timeout);
                 const progress = await advance({ data: { address, pin } });
@@ -100,7 +110,7 @@ tests.integration(adapterDir, {
                 assert.equal(finished.progress.open, false);
                 const status = await advance();
                 assert.equal(status.type, "message");
-                assert.equal(status.message, "Thermometer paired.");
+                assert.equal(status.message, "Bluetooth device paired.");
                 const result = await advance();
                 assert.equal(result.type, "result");
             });

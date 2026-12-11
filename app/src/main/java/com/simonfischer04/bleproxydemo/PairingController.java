@@ -17,8 +17,13 @@ final class PairingController {
     record Result(String state, String pinDelivery, Integer variant) {}
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final GatewayDiagnostics diagnostics;
     private Pending pending;
     private boolean closed;
+
+    PairingController(GatewayDiagnostics diagnostics) {
+        this.diagnostics = diagnostics;
+    }
 
     private static final class Pending {
         final BluetoothDevice device;
@@ -43,8 +48,11 @@ final class PairingController {
         }
     }
 
-    CompletableFuture<Result> pair(BluetoothDevice device, String pin) {
+    CompletableFuture<Result> pair(BluetoothDevice device, String address, String pin) {
         CompletableFuture<Result> outcome = new CompletableFuture<>();
+        outcome.thenAccept(result -> diagnostics.event("Bond result for " + address
+                + ": " + result.state() + ", PIN " + result.pinDelivery()
+                + ", variant " + (result.variant() == null ? "unknown" : result.variant())));
         byte[] bytes = pin.getBytes(StandardCharsets.US_ASCII);
         main.post(() -> begin(device, bytes, outcome));
         return outcome;
@@ -64,7 +72,9 @@ final class PairingController {
             } else {
                 Runnable timeout = () -> finish("timed_out");
                 pending = new Pending(device, pin, outcome, timeout);
+                diagnostics.pairing(device.getAddress());
                 if (device.createBond()) {
+                    diagnostics.event("Android accepted createBond for " + device.getAddress());
                     main.postDelayed(timeout, TIMEOUT_MS);
                 } else {
                     finish("not_started");
@@ -96,9 +106,13 @@ final class PairingController {
         }
 
         if (BluetoothDevice.ACTION_PAIRING_REQUEST.equals(intent.getAction())) {
-            respondToPairingRequest(intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_VARIANT, -1));
+            int variant = intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_VARIANT, -1);
+            diagnostics.event("Android requested pairing with variant " + variant);
+            respondToPairingRequest(variant);
         } else if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(intent.getAction())) {
             int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR);
+            int previous = intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.ERROR);
+            diagnostics.event("Android bond state " + bondState(previous) + " → " + bondState(state));
             if (state == BluetoothDevice.BOND_BONDED) {
                 finish("bonded");
             } else if (state == BluetoothDevice.BOND_NONE) {
@@ -125,6 +139,7 @@ final class PairingController {
         } catch (SecurityException error) {
             pending.delivery = "platform_rejected";
         } finally {
+            diagnostics.event("PIN delivery: " + pending.delivery);
             pending.erasePin();
         }
     }
@@ -138,9 +153,19 @@ final class PairingController {
         Pending attempt = pending;
         if (attempt != null) {
             pending = null;
+            diagnostics.pairing(null);
             main.removeCallbacks(attempt.timeout);
             attempt.erasePin();
             attempt.result.complete(new Result(state, attempt.delivery, attempt.variant));
         }
+    }
+
+    private static String bondState(int state) {
+        return switch (state) {
+            case BluetoothDevice.BOND_NONE -> "none";
+            case BluetoothDevice.BOND_BONDING -> "bonding";
+            case BluetoothDevice.BOND_BONDED -> "bonded";
+            default -> "unknown (" + state + ")";
+        };
     }
 }

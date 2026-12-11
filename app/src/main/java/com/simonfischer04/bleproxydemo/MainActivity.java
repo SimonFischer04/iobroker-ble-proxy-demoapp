@@ -2,6 +2,7 @@ package com.simonfischer04.bleproxydemo;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
@@ -34,6 +35,8 @@ public final class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private TextView message;
+    private TextView connectionSummary;
+    private TextView diagnosticText;
     private TextView scannerEndpoint;
     private TextView pairingEndpoint;
     private TextView fingerprint;
@@ -45,6 +48,7 @@ public final class MainActivity extends Activity {
     private boolean showToken;
     private String[] displayedEndpoints;
     private GatewayService.Status lastStatus;
+    private GatewayDiagnostics.Snapshot lastDiagnostics;
 
     private final Runnable refresh = new Runnable() {
         @Override
@@ -89,6 +93,12 @@ public final class MainActivity extends Activity {
         gateway = new Button(this);
         panel.addView(gateway);
         gateway.setOnClickListener(view -> toggleGateway());
+
+        connectionSummary = text(panel, 14, 8);
+        var diagnostics = new Button(this);
+        diagnostics.setText(R.string.diagnostics);
+        panel.addView(diagnostics);
+        diagnostics.setOnClickListener(view -> showDiagnostics());
 
         scannerEndpoint = detail(panel, R.string.scanner_address);
         copySetup = new Button(this);
@@ -209,6 +219,53 @@ public final class MainActivity extends Activity {
             scannerEndpoint.setText(scan);
             pairingEndpoint.setText(pair);
         }
+        var details = GatewayService.DIAGNOSTICS.snapshot();
+        if (!details.equals(lastDiagnostics)) {
+            lastDiagnostics = details;
+            connectionSummary.setText(connections(details));
+            if (diagnosticText != null) {
+                diagnosticText.setText(diagnostics(details));
+            }
+        }
+    }
+
+    private String connections(GatewayDiagnostics.Snapshot details) {
+        String none = getString(R.string.no_connection);
+        return getString(R.string.connections,
+                details.scanner() == null ? none : details.scanner(),
+                details.pairingClient() == null ? none : details.pairingClient(),
+                details.pairingDevice() == null ? none : details.pairingDevice());
+    }
+
+    private String diagnostics(GatewayDiagnostics.Snapshot details) {
+        var last = details.lastAdvertisement();
+        String advertisement = last == null ? "—" : last.address() + ", " + last.rssi()
+                + " dBm, connectable=" + last.connectable() + ", " + last.at();
+        return connections(details) + "\n" + getString(R.string.scanner_diagnostics,
+                BuildConfig.VERSION_CODE, Build.VERSION.SDK_INT, details.advertisements(), advertisement)
+                + "\n\n" + String.join("\n", details.events());
+    }
+
+    private void showDiagnostics() {
+        var scroll = new ScrollView(this);
+        var output = new TextView(this);
+        output.setTypeface(Typeface.MONOSPACE);
+        output.setTextIsSelectable(true);
+        int margin = dp(20);
+        output.setPadding(margin, margin, margin, margin);
+        output.setText(diagnostics(GatewayService.DIAGNOSTICS.snapshot()));
+        scroll.addView(output);
+        diagnosticText = output;
+        var dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.diagnostics)
+                .setView(scroll)
+                .setNeutralButton(R.string.copy_diagnostics, (d, which) -> copy(
+                        getString(R.string.diagnostics), diagnostics(GatewayService.DIAGNOSTICS.snapshot()),
+                        R.string.diagnostics_copied))
+                .setPositiveButton(android.R.string.ok, null)
+                .create();
+        dialog.setOnDismissListener(ignored -> diagnosticText = null);
+        dialog.show();
     }
 
     private void copyGatewaySetup() {
@@ -219,13 +276,18 @@ public final class MainActivity extends Activity {
             return;
         }
         String setup = Wire.gatewaySetup(host + ":" + LanServers.SCAN_PORT, state.fingerprint(), state.token());
-        ClipData clip = ClipData.newPlainText(getString(R.string.gateway_setup), setup);
+        copy(getString(R.string.gateway_setup), setup, R.string.gateway_setup_copied);
+        GatewayService.DIAGNOSTICS.event("Gateway setup copied");
+    }
+
+    private void copy(String label, String content, int confirmation) {
+        ClipData clip = ClipData.newPlainText(label, content);
         var extras = new PersistableBundle();
         extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
         clip.getDescription().setExtras(extras);
         getSystemService(ClipboardManager.class).setPrimaryClip(clip);
         if (Build.VERSION.SDK_INT < 33) {
-            Toast.makeText(this, R.string.gateway_setup_copied, Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, confirmation, Toast.LENGTH_SHORT).show();
         }
     }
 
