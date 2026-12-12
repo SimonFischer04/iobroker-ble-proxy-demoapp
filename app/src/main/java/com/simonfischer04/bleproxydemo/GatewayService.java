@@ -45,11 +45,12 @@ public final class GatewayService extends Service {
 
     record Status(boolean running, String message, String fingerprint, String token) {}
 
-    private record SeenDevice(BluetoothDevice device, long elapsedMs) {}
+    private record SeenDevice(BluetoothDevice device, long elapsedMs, int rssi, boolean connectable) {}
 
     private static Status status = new Status(false, "", null, null);
+    static final GatewayDiagnostics DIAGNOSTICS = new GatewayDiagnostics();
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final PairingController pairing = new PairingController();
+    private final PairingController pairing = new PairingController(DIAGNOSTICS);
     private final LruCache<String, SeenDevice> devices = new LruCache<>(512);
     private BluetoothAdapter bluetooth;
     private BluetoothLeScanner activeScanner;
@@ -109,6 +110,8 @@ public final class GatewayService extends Service {
         }
         started = true;
         filtered = intent.getBooleanExtra(FILTERED, true);
+        DIAGNOSTICS.resetScan();
+        DIAGNOSTICS.event("Gateway startup on Android API " + Build.VERSION.SDK_INT);
         try {
             startForeground(NOTIFICATION, notification());
         } catch (SecurityException error) {
@@ -163,7 +166,7 @@ public final class GatewayService extends Service {
             if (destroyed) {
                 return;
             }
-            LanServers opened = new LanServers(loaded, this::recentDevice, pairing);
+            LanServers opened = new LanServers(loaded, this::recentDevice, pairing, DIAGNOSTICS);
             main.post(() -> {
                 if (destroyed) {
                     opened.close();
@@ -185,14 +188,21 @@ public final class GatewayService extends Service {
     }
 
     private void failStartup(String message) {
+        DIAGNOSTICS.event(message);
         status = new Status(false, message, null, null);
         stopSelf();
     }
 
     private BluetoothDevice recentDevice(String address) {
         SeenDevice seen = devices.get(address);
-        return seen != null && SystemClock.elapsedRealtime() - seen.elapsedMs() <= SEEN_FOR_MS
-                ? seen.device() : null;
+        if (seen == null || SystemClock.elapsedRealtime() - seen.elapsedMs() > SEEN_FOR_MS) {
+            DIAGNOSTICS.event("Pair request for " + address + ": device not seen recently");
+            return null;
+        }
+        DIAGNOSTICS.event("Pair request for " + address + ": last advertisement "
+                + (SystemClock.elapsedRealtime() - seen.elapsedMs()) + " ms ago, "
+                + seen.rssi() + " dBm, connectable=" + seen.connectable());
+        return seen.device();
     }
 
     @SuppressLint("MissingPermission")
@@ -248,7 +258,9 @@ public final class GatewayService extends Service {
         if (address == null) {
             return;
         }
-        devices.put(address, new SeenDevice(device, SystemClock.elapsedRealtime()));
+        boolean connectable = scan.isConnectable();
+        devices.put(address, new SeenDevice(device, SystemClock.elapsedRealtime(), scan.getRssi(), connectable));
+        DIAGNOSTICS.advertisement(address, scan.getRssi(), connectable);
         String type = "unknown";
         if (Build.VERSION.SDK_INT >= 35) {
             type = switch (device.getAddressType()) {
@@ -259,13 +271,14 @@ public final class GatewayService extends Service {
             };
         }
         var record = scan.getScanRecord();
-        servers.advertise(Wire.advertisement(address, scan.getRssi(), type, scan.isConnectable(),
+        servers.advertise(Wire.advertisement(address, scan.getRssi(), type, connectable,
                 record == null ? null : record.getBytes()));
     }
 
     private void publishScanState(boolean scanning, String driverState, String message) {
         if (servers != null && !destroyed) {
             servers.updateScanner(scanning, driverState);
+            DIAGNOSTICS.event("Scanner " + driverState + ": " + message);
             status = new Status(true, message, identity.fingerprint(), identity.ownerToken());
         }
     }
@@ -293,6 +306,7 @@ public final class GatewayService extends Service {
         if (servers != null) {
             servers.close();
         }
+        DIAGNOSTICS.event("Gateway stopped");
         if (status.running()) {
             status = new Status(false, "", null, null);
         }

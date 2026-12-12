@@ -26,6 +26,11 @@ final class Wire {
         return PIN.matcher(value).matches();
     }
 
+    static String gatewaySetup(String scanner, String fingerprint, String token) {
+        return object("format", "ble-proxy-setup/1", "scanner", scanner,
+                "fingerprint", fingerprint, "token", token).toString();
+    }
+
     static JSONObject advertisement(
             String address, int rssi, String addressType, boolean connectable, byte[] bytes) {
         AdvertisementData data = AdvertisementData.parse(bytes);

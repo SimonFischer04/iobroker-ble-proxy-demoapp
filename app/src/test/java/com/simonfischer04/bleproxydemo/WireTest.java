@@ -12,9 +12,25 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 
+import org.json.JSONObject;
 import org.junit.Test;
 
 public class WireTest {
+    @Test
+    public void exportsScannerAndPairingCredentialsAsOneLine() throws Exception {
+        String fingerprint = "a".repeat(64);
+        String token = "b".repeat(64);
+        String setup = Wire.gatewaySetup("192.168.1.42:8734", fingerprint, token);
+
+        assertFalse(setup.contains("\n"));
+        var data = new JSONObject(setup);
+        assertEquals(4, data.length());
+        assertEquals("ble-proxy-setup/1", data.getString("format"));
+        assertEquals("192.168.1.42:8734", data.getString("scanner"));
+        assertEquals(fingerprint, data.getString("fingerprint"));
+        assertEquals(token, data.getString("token"));
+    }
+
     @Test
     public void preservesServiceDataInScannerFormat() throws Exception {
         byte[] record = HexFormat.of().parseHex("02010603161a1805161a18ff80050941544331020af0");

@@ -7,11 +7,20 @@
     <string name="start_gateway">Start gateway</string>
     <string name="pvvx_filters">Filter for pvvx, BTHome and MiBeacon</string>
     <string name="scanner_address">Remote scanner</string>
-    <string name="pairing_address">Secure pairing endpoint</string>
+    <string name="copy_gateway_setup">Copy setup for ble2</string>
+    <string name="gateway_setup">ble2 gateway setup</string>
+    <string name="gateway_setup_copied">Gateway setup copied</string>
+    <string name="pairing_address">Secure pairing endpoint (automatic)</string>
     <string name="certificate_fingerprint">TLS certificate fingerprint (SHA-256)</string>
     <string name="owner_token">Owner token</string>
     <string name="show_token">Show owner token</string>
     <string name="hide_token">Hide owner token</string>
     <string name="scanner_not_running">Gateway stopped</string>
     <string name="permission_denied">Bluetooth and precise location permission are needed for scanning.</string>
+    <string name="diagnostics">Diagnostics</string>
+    <string name="copy_diagnostics">Copy log</string>
+    <string name="diagnostics_copied">Diagnostics copied</string>
+    <string name="no_connection">—</string>
+    <string name="connections">Scanner client: %1$s\nSecure pairing client: %2$s\nBluetooth pairing: %3$s</string>
+    <string name="scanner_diagnostics">Build %1$d · Android API %2$d\nAdvertisements: %3$d\nLast advertisement: %4$s</string>
 </resources>
