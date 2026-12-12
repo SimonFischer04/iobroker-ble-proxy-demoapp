@@ -114,7 +114,11 @@ def export_gateway_setup(test_apk):
         try:
             if not ready.wait(30):
                 raise AssertionError("Clipboard instrumentation did not start")
-            start_gateway_ui()
+            fingerprint = start_gateway_ui()
+            scanner = wait_for_ui(
+                lambda node: re.fullmatch(r"[0-9.]+:8734", node.get("text", "")),
+                "Scanner endpoint missing",
+            ).get("text")
             copy = wait_for_ui(
                 lambda node: node.get("text", "").lower() == "copy setup for ble2"
                 and node.get("enabled") == "true",
@@ -131,7 +135,13 @@ def export_gateway_setup(test_apk):
     if "INSTRUMENTATION_CODE: -1" not in result or not match:
         error = re.search(r"^INSTRUMENTATION_RESULT: error=(.*)$", result, re.M)
         raise AssertionError(f"Clipboard test failed: {error[1] if error else 'missing result'}")
-    return base64.b64decode(match[1], validate=True).decode("utf-8")
+    exported = base64.b64decode(match[1], validate=True).decode("utf-8")
+    setup = json.loads(exported)
+    assert setup.get("scanner") == scanner, "Exported scanner differs from the app display"
+    assert setup.get("fingerprint") == fingerprint, "Exported fingerprint differs from the app display"
+    assert re.fullmatch(r"[a-f0-9]{64}", setup.get("token", "")), "Invalid exported owner token"
+    print("Read the gateway setup from the Android clipboard", flush=True)
+    return exported, setup
 
 
 def start_gateway_ui():
@@ -150,18 +160,11 @@ def start_gateway(apk, test_apk):
     adb("shell", "cmd", "location", "set-location-enabled", "true")
     adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
     adb("shell", "wm", "dismiss-keyguard")
-    exported = export_gateway_setup(test_apk)
+    exported, setup = export_gateway_setup(test_apk)
     adb("shell", "am", "force-stop", PACKAGE)
     fingerprint = start_gateway_ui()
     check_screenshot_visibility()
-    setup = json.loads(exported)
-    scanner = wait_for_ui(
-        lambda n: re.fullmatch(r"[0-9.]+:8734", n.get("text", "")), "Scanner endpoint missing"
-    ).get("text")
-    assert setup.get("scanner") == scanner, "Exported scanner differs from the app display"
-    assert setup.get("fingerprint") == fingerprint, "Exported fingerprint differs from the app display"
-    assert re.fullmatch(r"[a-f0-9]{64}", setup.get("token", "")), "Invalid exported owner token"
-    print("Read the gateway setup from the Android clipboard", flush=True)
+    assert setup["fingerprint"] == fingerprint, "The gateway TLS identity changed after restart"
 
     adb("forward", "--no-rebind", f"tcp:{SCANNER_PORT}", "tcp:8734")
     adb("forward", "--no-rebind", f"tcp:{PAIR_PORT}", "tcp:8735")
