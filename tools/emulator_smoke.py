@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import xml.etree.ElementTree as ET
 
@@ -97,13 +98,50 @@ def check_screenshot_visibility():
 
 def export_gateway_setup(test_apk):
     adb("install", "-g", "-t", test_apk)
-    result = adb("shell", "am", "instrument", "-w",
-                 f"{PACKAGE}.test/{PACKAGE}.GatewaySetupInstrumentation", timeout=90)
+    lines = []
+    ready = threading.Event()
+    command = ["adb", "shell", "am", "instrument", "-w", "-r",
+               f"{PACKAGE}.test/{PACKAGE}.GatewaySetupInstrumentation"]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as process:
+        def read_output():
+            for line in process.stdout:
+                lines.append(line)
+                if line.strip() == "INSTRUMENTATION_STATUS: clipboardReady=true":
+                    ready.set()
+
+        reader = threading.Thread(target=read_output, daemon=True)
+        reader.start()
+        try:
+            if not ready.wait(30):
+                raise AssertionError("Clipboard instrumentation did not start")
+            start_gateway_ui()
+            copy = wait_for_ui(
+                lambda node: node.get("text", "").lower() == "copy setup for ble2"
+                and node.get("enabled") == "true",
+                "Copy setup button unavailable",
+            )
+            tap(copy)
+            process.wait(timeout=20)
+        finally:
+            if process.poll() is None:
+                process.kill()
+            reader.join()
+    result = "".join(lines)
     match = re.search(r"^INSTRUMENTATION_RESULT: setupBase64=([A-Za-z0-9+/=]+)$", result, re.M)
     if "INSTRUMENTATION_CODE: -1" not in result or not match:
         error = re.search(r"^INSTRUMENTATION_RESULT: error=(.*)$", result, re.M)
         raise AssertionError(f"Clipboard test failed: {error[1] if error else 'missing result'}")
     return base64.b64decode(match[1], validate=True).decode("utf-8")
+
+
+def start_gateway_ui():
+    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
+    button = wait_for_ui(lambda n: n.get("text", "").lower() == "start gateway", "Start button missing")
+    tap(button)
+
+    return wait_for_ui(
+        lambda n: re.fullmatch(r"[a-f0-9]{64}", n.get("text", "")), "TLS fingerprint missing"
+    ).get("text")
 
 
 def start_gateway(apk, test_apk):
@@ -114,13 +152,7 @@ def start_gateway(apk, test_apk):
     adb("shell", "wm", "dismiss-keyguard")
     exported = export_gateway_setup(test_apk)
     adb("shell", "am", "force-stop", PACKAGE)
-    adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
-    button = wait_for_ui(lambda n: n.get("text", "").lower() == "start gateway", "Start button missing")
-    tap(button)
-
-    fingerprint = wait_for_ui(
-        lambda n: re.fullmatch(r"[a-f0-9]{64}", n.get("text", "")), "TLS fingerprint missing"
-    ).get("text")
+    fingerprint = start_gateway_ui()
     check_screenshot_visibility()
     setup = json.loads(exported)
     scanner = wait_for_ui(
