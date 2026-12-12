@@ -10,8 +10,9 @@ const { tests } = fromBle2("@iobroker/testing");
 const { allowNewDevices, sendToAdapter, startAdapter, waitForValue } =
     fromBle2("./test/integrationTests/helpers.js");
 
-const { address, pin, fingerprint, token, scannerPort } =
+const { address, pin, exportedSetup, scannerPort } =
     JSON.parse(readFileSync(0, "utf8"));
+const setup = JSON.parse(exportedSetup);
 const scanner = `127.0.0.1:${scannerPort}`;
 const secondScanner = `127.0.0.2:${scannerPort}`;
 const gatewayId = `server:${scanner}`;
@@ -35,8 +36,9 @@ tests.integration(adapterDir, {
                 assert.equal(instance.apiVersion, "v3");
                 assert.ok(instance.actions.some(({ id, title }) => id === "addDevice" && title === "Add device"));
                 for (const gateway of [
-                    { scanner, fingerprint, token },
-                    { scanner: secondScanner, fingerprint: "a".repeat(64), token: "b".repeat(64) },
+                    // Replace only the endpoint so ble2 can reach the emulator over adb forwarding.
+                    { ...setup, scanner },
+                    { format: "ble-proxy-setup/1", scanner: secondScanner, fingerprint: "a".repeat(64), token: "b".repeat(64) },
                 ]) {
                     const picker = await send("instanceAction", { actionId: "addDevice" });
                     assert.equal(picker.type, "form");
@@ -47,13 +49,13 @@ tests.integration(adapterDir, {
                     assert.equal(form.form.title, "Add remote gateway");
                     const saved = await send("actionProgress", {
                         origin: form.origin,
-                        data: { androidSetup: JSON.stringify({ format: "ble-proxy-setup/1", ...gateway }) },
+                        data: { androidSetup: JSON.stringify(gateway) },
                     });
                     assert.deepEqual(saved.result, { refresh: true });
                 }
                 savedSettings = (await harness.objects.getObjectAsync(settingsId))?.native.settings;
                 assert.equal(typeof savedSettings, "string");
-                assert.ok(!savedSettings.includes(token));
+                assert.ok(!savedSettings.includes(setup.token));
             });
         });
 

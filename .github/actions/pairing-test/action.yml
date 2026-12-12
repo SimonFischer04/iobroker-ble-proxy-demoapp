@@ -10,6 +10,9 @@ inputs:
   apk:
     description: Path to an existing APK, or empty to build one
     default: ''
+  test-apk:
+    description: Path to the matching instrumentation APK, or empty to build it with the app
+    default: ''
 runs:
   using: composite
   steps:
@@ -39,7 +42,7 @@ runs:
       if: inputs.apk == ''
       working-directory: ${{ inputs.app-directory }}
       shell: bash
-      run: ./gradlew :app:assembleDebug
+      run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
     - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
@@ -51,10 +54,11 @@ runs:
       env:
         SMOKE_SCRIPT: ${{ inputs.app-directory }}/tools/emulator_smoke.py
         SMOKE_APK: ${{ inputs.apk || format('{0}/app/build/outputs/apk/debug/app-debug.apk', inputs.app-directory) }}
+        SMOKE_TEST_APK: ${{ inputs.test-apk || format('{0}/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk', inputs.app-directory) }}
         BLE2_DIR: ${{ inputs.ble2-directory }}
       with:
         api-level: 36
         target: google_apis
         arch: x86_64
         profile: pixel_6
-        script: python3 "$SMOKE_SCRIPT" "$SMOKE_APK" "$BLE2_DIR"
+        script: python3 "$SMOKE_SCRIPT" "$SMOKE_APK" "$SMOKE_TEST_APK" "$BLE2_DIR"

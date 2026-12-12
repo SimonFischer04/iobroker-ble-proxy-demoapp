@@ -1,6 +1,7 @@
 """CI test with an Android emulator and a synthetic pvvx-style BLE peripheral."""
 
 import asyncio
+import base64
 import json
 import os
 from pathlib import Path
@@ -35,8 +36,8 @@ class TestPasskey(PairingDelegate):
         return int(PASSKEY)
 
 
-def adb(*arguments):
-    return subprocess.check_output(["adb", *arguments], text=True, timeout=30)
+def adb(*arguments, timeout=30):
+    return subprocess.check_output(["adb", *arguments], text=True, timeout=timeout)
 
 
 def screen_nodes():
@@ -64,25 +65,55 @@ def tap(node):
     adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
 
-def check_screenshot():
+def check_screenshot(*, allowed):
     # API 36 screencap emits a four-word header followed by RGBA pixels.
-    screenshot = subprocess.check_output(["adb", "exec-out", "screencap"], timeout=30)
-    width, height, _, _ = struct.unpack_from("<4I", screenshot)
-    assert len(screenshot) == 16 + width * height * 4
-    points = [16 + (y * width + x) * 4
-              for x in (width // 5, width // 2, width * 4 // 5)
-              for y in (height // 3, height // 2, height * 2 // 3)]
-    assert any(sum(screenshot[i:i + 3]) > 600 for i in points), (
-        "Android blocked the screenshot while the owner token was hidden"
-    )
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        screenshot = subprocess.check_output(["adb", "exec-out", "screencap"], timeout=30)
+        width, height, _, _ = struct.unpack_from("<4I", screenshot)
+        assert len(screenshot) == 16 + width * height * 4
+        points = [16 + (y * width + x) * 4
+                  for x in (width // 5, width // 2, width * 4 // 5)
+                  for y in (height // 3, height // 2, height * 2 // 3)]
+        if any(sum(screenshot[i:i + 3]) > 600 for i in points) == allowed:
+            return
+        time.sleep(0.2)
+    raise AssertionError(f"Screenshot capture did not become {'allowed' if allowed else 'blocked'}")
 
 
-def start_gateway(apk):
+def check_screenshot_visibility():
+    def token_button(label):
+        return wait_for_ui(lambda node: node.get("text", "").lower() == label, f"{label} missing")
+
+    check_screenshot(allowed=True)
+    tap(token_button("show owner token"))
+    hide = token_button("hide owner token")
+    check_screenshot(allowed=False)
+    tap(hide)
+    token_button("show owner token")
+    check_screenshot(allowed=True)
+    print("Screenshot capture follows owner token visibility", flush=True)
+
+
+def export_gateway_setup(test_apk):
+    adb("install", "-g", "-t", test_apk)
+    result = adb("shell", "am", "instrument", "-w",
+                 f"{PACKAGE}.test/{PACKAGE}.GatewaySetupInstrumentation", timeout=90)
+    match = re.search(r"^INSTRUMENTATION_RESULT: setupBase64=([A-Za-z0-9+/=]+)$", result, re.M)
+    if "INSTRUMENTATION_CODE: -1" not in result or not match:
+        error = re.search(r"^INSTRUMENTATION_RESULT: error=(.*)$", result, re.M)
+        raise AssertionError(f"Clipboard test failed: {error[1] if error else 'missing result'}")
+    return base64.b64decode(match[1], validate=True).decode("utf-8")
+
+
+def start_gateway(apk, test_apk):
     adb("install", "-g", apk)
     adb("shell", "svc", "bluetooth", "enable")
     adb("shell", "cmd", "location", "set-location-enabled", "true")
     adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
     adb("shell", "wm", "dismiss-keyguard")
+    exported = export_gateway_setup(test_apk)
+    adb("shell", "am", "force-stop", PACKAGE)
     adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
     button = wait_for_ui(lambda n: n.get("text", "").lower() == "start gateway", "Start button missing")
     tap(button)
@@ -90,20 +121,19 @@ def start_gateway(apk):
     fingerprint = wait_for_ui(
         lambda n: re.fullmatch(r"[a-f0-9]{64}", n.get("text", "")), "TLS fingerprint missing"
     ).get("text")
-    check_screenshot()
-    copy = wait_for_ui(
-        lambda n: n.get("text", "").lower() == "copy setup for ble2" and n.get("enabled") == "true",
-        "Copy setup button unavailable",
-    )
-    tap(copy)
-    prefs = ET.fromstring(adb("exec-out", "run-as", PACKAGE, "cat", "shared_prefs/pairing_identity.xml"))
-    token = prefs.findtext("string[@name='owner_token']")
-    if not token or not re.fullmatch(r"[a-f0-9]{64}", token):
-        raise AssertionError("Owner token missing from the debug app")
+    check_screenshot_visibility()
+    setup = json.loads(exported)
+    scanner = wait_for_ui(
+        lambda n: re.fullmatch(r"[0-9.]+:8734", n.get("text", "")), "Scanner endpoint missing"
+    ).get("text")
+    assert setup.get("scanner") == scanner, "Exported scanner differs from the app display"
+    assert setup.get("fingerprint") == fingerprint, "Exported fingerprint differs from the app display"
+    assert re.fullmatch(r"[a-f0-9]{64}", setup.get("token", "")), "Invalid exported owner token"
+    print("Read the gateway setup from the Android clipboard", flush=True)
 
     adb("forward", "--no-rebind", f"tcp:{SCANNER_PORT}", "tcp:8734")
     adb("forward", "--no-rebind", f"tcp:{PAIR_PORT}", "tcp:8735")
-    return fingerprint, token
+    return exported, setup
 
 
 def check_pairing_endpoint(fingerprint, token):
@@ -114,14 +144,13 @@ def check_pairing_endpoint(fingerprint, token):
     reply = exchange("127.0.0.1", PAIR_PORT, fingerprint, request | {"token": "0" * 64})
     assert reply == {"ok": False, "error": "unauthorized"}, reply
 
-def run_ble2_test(adapter_dir, fingerprint, token):
+def run_ble2_test(adapter_dir, exported):
     adapter_dir = Path(adapter_dir).resolve()
     test = Path(__file__).with_name("ble2_pairing_e2e.cjs").resolve()
     config = {
         "address": ADDRESS.lower(),
         "pin": PASSKEY,
-        "fingerprint": fingerprint,
-        "token": token,
+        "exportedSetup": exported,
         "scannerPort": SCANNER_PORT,
     }
     with tempfile.TemporaryDirectory(prefix="ble2-emulator-") as test_dir:
@@ -138,9 +167,9 @@ def run_ble2_test(adapter_dir, fingerprint, token):
         )
 
 
-async def main(apk, adapter_dir):
-    fingerprint, token = await asyncio.to_thread(start_gateway, apk)
-    await asyncio.to_thread(check_pairing_endpoint, fingerprint, token)
+async def main(apk, test_apk, adapter_dir):
+    exported, setup = await asyncio.to_thread(start_gateway, apk, test_apk)
+    await asyncio.to_thread(check_pairing_endpoint, setup["fingerprint"], setup["token"])
     async with await open_transport("android-netsim:name=pvvx-fixture") as transport:
         device = Device.with_hci("pvvx-fixture", Address(ADDRESS), transport.source, transport.sink)
         keystore = MemoryKeyStore()
@@ -150,7 +179,7 @@ async def main(apk, adapter_dir):
         )
         await device.power_on()
         await device.start_advertising(advertising_data=ADVERTISEMENT, auto_restart=True)
-        await asyncio.to_thread(run_ble2_test, adapter_dir, fingerprint, token)
+        await asyncio.to_thread(run_ble2_test, adapter_dir, exported)
         bonds = await keystore.get_all()
         assert any(keys.ltk and keys.ltk.authenticated for _, keys in bonds), (
             "The simulated thermometer did not store an authenticated BLE bond"
@@ -173,7 +202,7 @@ def check_diagnostics():
 
 if __name__ == "__main__":
     try:
-        asyncio.run(main(sys.argv[1], sys.argv[2]))
+        asyncio.run(main(sys.argv[1], sys.argv[2], sys.argv[3]))
     except Exception:
         print(adb("logcat", "-d", "-s", "BleProxyTls:D", "AndroidRuntime:E"), flush=True)
         raise

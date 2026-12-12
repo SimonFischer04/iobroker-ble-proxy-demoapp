@@ -12,6 +12,7 @@ android {
         targetSdk 36
         versionCode providers.gradleProperty('androidVersionCode').map { Integer.parseInt(it) }.getOrElse(2)
         versionName '0.1.0'
+        testInstrumentationRunner 'com.simonfischer04.bleproxydemo.GatewaySetupInstrumentation'
     }
 
     buildFeatures {
