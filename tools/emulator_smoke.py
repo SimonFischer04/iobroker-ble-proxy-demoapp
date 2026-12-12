@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -115,10 +116,6 @@ def export_gateway_setup(test_apk):
             if not ready.wait(30):
                 raise AssertionError("Clipboard instrumentation did not start")
             fingerprint = start_gateway_ui()
-            scanner = wait_for_ui(
-                lambda node: re.fullmatch(r"[0-9.]+:8734", node.get("text", "")),
-                "Scanner endpoint missing",
-            ).get("text")
             copy = wait_for_ui(
                 lambda node: node.get("text", "").lower() == "copy setup for ble2"
                 and node.get("enabled") == "true",
@@ -137,7 +134,14 @@ def export_gateway_setup(test_apk):
         raise AssertionError(f"Clipboard test failed: {error[1] if error else 'missing result'}")
     exported = base64.b64decode(match[1], validate=True).decode("utf-8")
     setup = json.loads(exported)
-    assert setup.get("scanner") == scanner, "Exported scanner differs from the app display"
+    # The emulator can have concurrent Wi-Fi and Ethernet addresses. Validate the
+    # exported endpoint before ble2 rewrites it to the adb-forwarded host and port.
+    host, _, port = setup.get("scanner", "").partition(":")
+    try:
+        address = ipaddress.IPv4Address(host)
+    except ValueError:
+        raise AssertionError("Invalid exported scanner address") from None
+    assert address.is_private and not address.is_loopback and port == "8734", "Invalid exported scanner endpoint"
     assert setup.get("fingerprint") == fingerprint, "Exported fingerprint differs from the app display"
     assert re.fullmatch(r"[a-f0-9]{64}", setup.get("token", "")), "Invalid exported owner token"
     print("Read the gateway setup from the Android clipboard", flush=True)
